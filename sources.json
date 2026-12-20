@@ -1,0 +1,149 @@
+{
+ "version": 1,
+ "sources": [
+  {
+   "id": "s01",
+   "name": "Guardian World",
+   "media": "卫报",
+   "lang": "en",
+   "kind": "rss",
+   "url": "https://www.theguardian.com/world/rss",
+   "limit": 30,
+   "weight": 10,
+   "timeout_ms": 8000,
+   "enabled": true
+  },
+  {
+   "id": "s02",
+   "name": "BBC World",
+   "media": "BBC",
+   "lang": "en",
+   "kind": "rss",
+   "url": "https://feeds.bbci.co.uk/news/world/rss.xml",
+   "limit": 30,
+   "weight": 9,
+   "timeout_ms": 8000,
+   "enabled": true
+  },
+  {
+   "id": "s03",
+   "name": "Al Jazeera",
+   "media": "半岛电视台",
+   "lang": "en",
+   "kind": "rss",
+   "url": "https://www.aljazeera.com/xml/rss/all.xml",
+   "limit": 30,
+   "weight": 8,
+   "timeout_ms": 8000,
+   "enabled": true
+  },
+  {
+   "id": "s04",
+   "name": "DW World",
+   "media": "德国之声",
+   "lang": "en",
+   "kind": "rss",
+   "url": "https://rss.dw.com/rdf/rss-en-world",
+   "limit": 30,
+   "weight": 8,
+   "timeout_ms": 8000,
+   "enabled": true
+  },
+  {
+   "id": "s05",
+   "name": "SCMP",
+   "media": "南华早报",
+   "lang": "en",
+   "kind": "rss",
+   "url": "https://www.scmp.com/rss/91/feed",
+   "limit": 30,
+   "weight": 8,
+   "timeout_ms": 8000,
+   "enabled": true
+  },
+  {
+   "id": "s06",
+   "name": "Straits Times World",
+   "media": "海峡时报",
+   "lang": "en",
+   "kind": "rss",
+   "url": "https://www.straitstimes.com/news/world/rss.xml",
+   "limit": 30,
+   "weight": 8,
+   "timeout_ms": 8000,
+   "enabled": true
+  },
+  {
+   "id": "s07",
+   "name": "NYT World",
+   "media": "纽约时报",
+   "lang": "en",
+   "kind": "rss",
+   "url": "https://rss.nytimes.com/services/xml/rss/nyt/World.xml",
+   "limit": 30,
+   "weight": 7,
+   "timeout_ms": 8000,
+   "enabled": true
+  },
+  {
+   "id": "s08",
+   "name": "DW中文",
+   "media": "德国之声中文",
+   "lang": "zh",
+   "kind": "rss",
+   "url": "https://rss.dw.com/rdf/rss-chi-all",
+   "limit": 30,
+   "weight": 9,
+   "timeout_ms": 8000,
+   "enabled": true
+  },
+  {
+   "id": "s09",
+   "name": "BBC中文",
+   "media": "BBC中文",
+   "lang": "zh",
+   "kind": "rss",
+   "url": "https://feeds.bbci.co.uk/zhongwen/simp/rss.xml",
+   "limit": 30,
+   "weight": 8,
+   "timeout_ms": 8000,
+   "enabled": true
+  },
+  {
+   "id": "s10",
+   "name": "韩联社中文",
+   "media": "韩联社",
+   "lang": "zh",
+   "kind": "rss",
+   "url": "https://cn.yna.co.kr/RSS/news.xml",
+   "limit": 30,
+   "weight": 7,
+   "timeout_ms": 8000,
+   "enabled": true
+  },
+  {
+   "id": "s11",
+   "name": "香港01",
+   "media": "香港01",
+   "lang": "zh",
+   "kind": "json",
+   "url": "https://web-data.api.hk01.com/v2/feed/hot",
+   "limit": 20,
+   "weight": 7,
+   "timeout_ms": 8000,
+   "enabled": true
+  },
+  {
+   "id": "s12",
+   "name": "中新网即时",
+   "media": "中新网",
+   "lang": "zh",
+   "kind": "rss",
+   "url": "https://www.chinanews.com.cn/rss/scroll-news.xml",
+   "limit": 30,
+   "weight": 6,
+   "timeout_ms": 8000,
+   "enabled": true
+  }
+ ]
+}
