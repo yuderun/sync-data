@@ -1,0 +1,82 @@
+name: sync
+
+on:
+  schedule:
+    - cron: '3,10,17,24,31,38,45,52,59 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: cache
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .venv
+            ~/.local/share/argos-translate
+            ~/.cache/argos-translate
+          key: argos-1.11.0-${{ runner.os }}-py312-v1
+
+      - name: deps
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -q --no-deps argostranslate==1.11.0
+          .venv/bin/pip install -q ctranslate2==4.9.4 sentencepiece==0.2.3 minisbd==0.9.5 sacremoses==0.2.0
+
+      - name: restore
+        run: |
+          mkdir -p data
+          if git fetch --depth=1 origin data 2>/dev/null; then
+            git archive FETCH_HEAD | tar -x -C data
+          fi
+          ls -la data
+
+      - name: run
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ARCHIVE_DAYS: ${{ vars.ARCHIVE_DAYS || '14' }}
+          PYTHON_BIN: ${{ github.workspace }}/.venv/bin/python
+        run: node collect.mjs --data-dir data
+
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rm -rf /tmp/out
+          mkdir -p /tmp/out
+          cp -r data/. /tmp/out/
+          cd /tmp/out
+          git init -q -b data
+          git add -A
+          git -c user.name=sync -c user.email=sync@users.noreply.github.com commit -q -m update
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" data
+
+      - name: purge
+        if: success()
+        run: |
+          today=$(TZ=Asia/Shanghai date +%F)
+          for f in feed.json archive/index.json "archive/${today}.json"; do
+            curl -s -m 15 "https://purge.jsdelivr.net/gh/${{ github.repository }}@data/${f}" || true
+            echo
+          done
