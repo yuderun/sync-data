@@ -1,0 +1,10 @@
+{
+  "name": "sync-data",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sync": "node collect.mjs"
+  },
+  "engines": { "node": ">=18" }
+}
