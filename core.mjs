@@ -1,7 +1,7 @@
 export const FEED_VERSION = 1;
 export const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
 const WINDOW_MS = 72 * 3600 * 1000;
-const MAX_ITEMS = 400;
+const MAX_ITEMS = 800;
 const SUMMARY_MAX = 300;
 
 export function hash64(str) {
@@ -125,6 +125,7 @@ function mkItem(src, { title, summary, url, ts }) {
     source: src.id,
     media: src.media || src.name,
     lang: src.lang || 'en',
+    cat: src.cat || null,
     title,
     title_zh: src.lang === 'zh' ? title : null,
     summary: summary || '',
@@ -176,7 +177,11 @@ export async function fetchOne(src, fetchImpl = fetch) {
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const text = await res.text();
-    const items = src.kind === 'json' ? parseJsonItems(text, src) : parseXml(text, src);
+    let items = src.kind === 'json' ? parseJsonItems(text, src) : parseXml(text, src);
+    if (src.exclude_title) {
+      const re = new RegExp(src.exclude_title);
+      items = items.filter(i => !re.test(i.title));
+    }
     if (!items.length) throw new Error('empty');
     return { ok: true, latency_ms: Date.now() - started, items: items.slice(0, src.limit || 30) };
   } catch (e) {
@@ -224,7 +229,7 @@ export async function runSync({ sources, state = { sources: {} }, fetchImpl = fe
     const latest = r.items.reduce((m, i) => Math.max(m, i._ts || Date.parse(i.published_at) || 0), 0);
     const freshness = latest ? Math.max(0, Math.round((now - latest) / 60000)) : null;
     return {
-      id: r.src.id, name: r.src.name, media: r.src.media || r.src.name, lang: r.src.lang,
+      id: r.src.id, name: r.src.name, media: r.src.media || r.src.name, lang: r.src.lang, cat: r.src.cat || null,
       ok: r.ok,
       status: !r.ok ? 'down' : (freshness != null && freshness > 180 ? 'stale' : 'ok'),
       latency_ms: r.latency_ms,
@@ -266,6 +271,7 @@ export function slimItem(it) {
     source: it.source,
     media: it.media,
     lang: it.lang,
+    cat: it.cat ?? null,
     title: it.title,
     title_zh: it.title_zh ?? null,
     summary: truncate(it.summary || '', 160),
