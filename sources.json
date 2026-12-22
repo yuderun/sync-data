@@ -122,18 +122,6 @@
    "enabled": true
   },
   {
-   "id": "s12",
-   "name": "中新网即时",
-   "media": "中新网",
-   "lang": "zh",
-   "kind": "rss",
-   "url": "https://www.chinanews.com.cn/rss/scroll-news.xml",
-   "limit": 30,
-   "weight": 6,
-   "timeout_ms": 8000,
-   "enabled": true
-  },
-  {
    "id": "s13",
    "name": "Washington Post World",
    "media": "华盛顿邮报",
@@ -260,19 +248,6 @@
    "kind": "rss",
    "cat": "health",
    "url": "https://www.statnews.com/feed/",
-   "limit": 20,
-   "weight": 7,
-   "timeout_ms": 8000,
-   "enabled": true
-  },
-  {
-   "id": "s25",
-   "name": "TMTPost",
-   "media": "钛媒体",
-   "lang": "zh",
-   "kind": "rss",
-   "cat": "finance",
-   "url": "https://www.tmtpost.com/feed",
    "limit": 20,
    "weight": 7,
    "timeout_ms": 8000,
@@ -456,19 +431,6 @@
    "kind": "rss",
    "cat": "energy",
    "url": "https://oilprice.com/rss/main",
-   "limit": 20,
-   "weight": 7,
-   "timeout_ms": 10000,
-   "enabled": true
-  },
-  {
-   "id": "s40",
-   "name": "IFanr",
-   "media": "爱范儿",
-   "lang": "zh",
-   "kind": "rss",
-   "cat": "tech",
-   "url": "https://www.ifanr.com/feed",
    "limit": 20,
    "weight": 7,
    "timeout_ms": 10000,
