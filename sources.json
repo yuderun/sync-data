@@ -2,18 +2,6 @@
  "version": 1,
  "sources": [
   {
-   "id": "s01",
-   "name": "Guardian World",
-   "media": "卫报",
-   "lang": "en",
-   "kind": "rss",
-   "url": "https://www.theguardian.com/world/rss",
-   "limit": 30,
-   "weight": 10,
-   "timeout_ms": 8000,
-   "enabled": true
-  },
-  {
    "id": "s02",
    "name": "BBC World",
    "media": "BBC",
@@ -155,7 +143,7 @@
    "url": "https://feeds.washingtonpost.com/rss/world",
    "limit": 30,
    "weight": 8,
-   "timeout_ms": 8000,
+   "timeout_ms": 15000,
    "enabled": true
   },
   {
@@ -209,7 +197,7 @@
    "weight": 7,
    "timeout_ms": 8000,
    "enabled": true,
-   "exclude_title": "(?i)the download|newsletter"
+   "exclude_title": "the download|newsletter"
   },
   {
    "id": "s18",
@@ -223,7 +211,7 @@
    "weight": 7,
    "timeout_ms": 8000,
    "enabled": true,
-   "exclude_title": "(?i)\\b(deals?|sale|discount|% off)\\b"
+   "exclude_title": "\\b(deals?|sale|discount|% off)\\b"
   },
   {
    "id": "s19",
@@ -265,19 +253,6 @@
    "enabled": true
   },
   {
-   "id": "s22",
-   "name": "Guardian Culture",
-   "media": "卫报文化",
-   "lang": "en",
-   "kind": "rss",
-   "cat": "culture",
-   "url": "https://www.theguardian.com/culture/rss",
-   "limit": 30,
-   "weight": 6,
-   "timeout_ms": 8000,
-   "enabled": true
-  },
-  {
    "id": "s23",
    "name": "STAT News",
    "media": "STAT",
@@ -286,19 +261,6 @@
    "cat": "health",
    "url": "https://www.statnews.com/feed/",
    "limit": 20,
-   "weight": 7,
-   "timeout_ms": 8000,
-   "enabled": true
-  },
-  {
-   "id": "s24",
-   "name": "36Kr",
-   "media": "36氪",
-   "lang": "zh",
-   "kind": "rss",
-   "cat": "tech",
-   "url": "https://36kr.com/feed",
-   "limit": 30,
    "weight": 7,
    "timeout_ms": 8000,
    "enabled": true

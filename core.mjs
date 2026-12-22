@@ -179,7 +179,7 @@ export async function fetchOne(src, fetchImpl = fetch) {
     const text = await res.text();
     let items = src.kind === 'json' ? parseJsonItems(text, src) : parseXml(text, src);
     if (src.exclude_title) {
-      const re = new RegExp(src.exclude_title);
+      const re = new RegExp(src.exclude_title, 'i');
       items = items.filter(i => !re.test(i.title));
     }
     if (!items.length) throw new Error('empty');
