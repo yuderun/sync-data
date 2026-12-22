@@ -126,7 +126,6 @@ export function runLocal(texts, { pythonBin, scriptPath, timeoutMs = 240000 } = 
 export function createTranslator({ env = {}, cache = {}, fetchImpl = fetch, runLocalImpl = null } = {}) {
   const apiKey = env.GEMINI_API_KEY || '';
   const model = env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
-  const maxReq = Math.max(0, parseInt(env.GEMINI_MAX_REQUESTS || '40', 10) || 40); // 单轮请求上限，护免费额度
   const pythonBin = env.PYTHON_BIN || 'python3';
   const scriptPath = env.TRANSLATE_SCRIPT || join(HERE, 'translate.py');
   const local = runLocalImpl || (texts => runLocal(texts, { pythonBin, scriptPath }));
@@ -134,7 +133,7 @@ export function createTranslator({ env = {}, cache = {}, fetchImpl = fetch, runL
   return async function translateItems(items) {
     const stats = { needed: 0, cache_hits: 0, translated: 0, failed: 0, chars: 0, engine: 'none', g_requests: 0, g_errors: 0, hans: 0, model };
     const engines = new Set();
-    let reqLeft = apiKey ? maxReq : 0;
+    let reqLeft = apiKey ? Infinity : 0; // 无硬上限：靠缓存+批量自然用量，失败回落不重试
 
     // ---- 英文 -> 简体 ----
     const todo = items.filter(i => i.lang === 'en' && !i.title_zh);
