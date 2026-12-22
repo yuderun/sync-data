@@ -80,6 +80,148 @@ function atomLink(block) {
   return fallback;
 }
 
+function attrVal(attrs, name) {
+  const re = new RegExp(`(?:^|\\s)${name.replace(':', '\\:')}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i');
+  const m = String(attrs || '').match(re);
+  return m ? decodeEntities(m[1] ?? m[2] ?? '').trim() : '';
+}
+export function cleanImageUrl(raw, baseUrl) {
+  if (!raw) return null;
+  let v = decodeEntities(String(raw)).trim();
+  const cdata = v.match(/^<!\[CDATA\[([\s\S]*?)\]\]>$/);
+  if (cdata) v = cdata[1].trim();
+  v = decodeEntities(v).replace(/^["']|["']$/g, '').trim();
+  if (!v || /^(data|blob|javascript):/i.test(v)) return null;
+  if (v.startsWith('//')) v = 'https:' + v;
+  let u;
+  try { u = new URL(v, baseUrl || undefined); } catch { return null; }
+  if (!/^https?:$/.test(u.protocol)) return null;
+  const probe = (u.pathname + u.search).toLowerCase();
+  if (/\.(svg|gif|ico)(?:$|[?#])/.test(probe)) return null;
+  if (/(placeholder|placehold|dummy[-_]?image|no[-_]?image|default[-_]?image|spacer|tracking[-_]?pixel|1x1|1×1|pixel\.(?:png|jpe?g|webp)|blank\.(?:png|jpe?g|webp)|transparent\.(?:png|jpe?g|webp))/.test(probe)) return null;
+  return u.toString();
+}
+function imageCandidate(raw, baseUrl, attrs = '') {
+  const w = parseInt(attrVal(attrs, 'width'), 10);
+  const h = parseInt(attrVal(attrs, 'height'), 10);
+  if ((Number.isFinite(w) && w <= 2) || (Number.isFinite(h) && h <= 2)) return null;
+  const url = cleanImageUrl(raw, baseUrl);
+  return url ? { url, width: Number.isFinite(w) ? w : 0 } : null;
+}
+function pickLargest(cands) {
+  const ok = cands.filter(Boolean);
+  if (!ok.length) return null;
+  ok.sort((a, b) => b.width - a.width);
+  return ok[0].url;
+}
+function imgFromHtml(html, baseUrl) {
+  if (!html) return null;
+  // Decode (possibly twice) so &lt;img src=&quot;..&quot;&gt; inside description also matches.
+  const decoded = decodeEntities(decodeEntities(String(html)));
+  for (const m of decoded.matchAll(/<img\b([^>]*)>/gi)) {
+    const attrs = m[1];
+    let src = attrVal(attrs, 'src') || attrVal(attrs, 'data-src') || attrVal(attrs, 'data-original') || attrVal(attrs, 'data-lazy-src');
+    if (!src) {
+      const srcset = attrVal(attrs, 'srcset') || attrVal(attrs, 'data-srcset');
+      if (srcset) {
+        // Prefer the widest srcset entry when widths are given, else the first.
+        const parts = srcset.split(',').map(x => x.trim()).filter(Boolean)
+          .map(x => { const [u, d] = x.split(/\s+/); return { u, w: parseInt(d, 10) || 0 }; })
+          .sort((a, b) => b.w - a.w);
+        src = parts[0]?.u || '';
+      }
+    }
+    const cand = imageCandidate(src, baseUrl, attrs);
+    if (cand) return cand.url;
+  }
+  return null;
+}
+export function extractImage(block, baseUrl) {
+  const b = String(block || '');
+  // media:content (incl. inside media:group): medium=image, type=image/*, or image-looking URL.
+  const contents = [];
+  for (const m of b.matchAll(/<media:content\b([^>]*?)\/?>/gi)) {
+    const attrs = m[1];
+    const url = attrVal(attrs, 'url');
+    const type = attrVal(attrs, 'type').toLowerCase();
+    const medium = attrVal(attrs, 'medium').toLowerCase();
+    if (medium === 'image' || type.startsWith('image/') || (!medium && !type && /\.(jpe?g|png|webp|avif)(?:$|[?#])/i.test(url))) {
+      contents.push(imageCandidate(url, baseUrl, attrs));
+    }
+  }
+  const fromContent = pickLargest(contents);
+  if (fromContent) return fromContent;
+  // enclosure (RSS) and atom link rel=enclosure with image type / image URL.
+  for (const m of b.matchAll(/<enclosure\b([^>]*?)\/?>/gi)) {
+    const type = attrVal(m[1], 'type').toLowerCase();
+    const url = attrVal(m[1], 'url');
+    if (type.startsWith('image/') || (!type && /\.(jpe?g|png|webp|avif)(?:$|[?#])/i.test(url))) {
+      const cand = imageCandidate(url, baseUrl, m[1]);
+      if (cand) return cand.url;
+    }
+  }
+  for (const m of b.matchAll(/<link\b([^>]*?)\/?>/gi)) {
+    if (attrVal(m[1], 'rel').toLowerCase() !== 'enclosure') continue;
+    const type = attrVal(m[1], 'type').toLowerCase();
+    const href = attrVal(m[1], 'href');
+    if (type.startsWith('image/') || /\.(jpe?g|png|webp|avif)(?:$|[?#])/i.test(href)) {
+      const cand = imageCandidate(href, baseUrl, m[1]);
+      if (cand) return cand.url;
+    }
+  }
+  // media:thumbnail (incl. inside media:group / media:content), largest first.
+  const thumbs = [];
+  for (const m of b.matchAll(/<media:thumbnail\b([^>]*?)\/?>/gi)) {
+    thumbs.push(imageCandidate(attrVal(m[1], 'url'), baseUrl, m[1]));
+  }
+  const fromThumb = pickLargest(thumbs);
+  if (fromThumb) return fromThumb;
+  // itunes:image href, then a plain <image><url>..</url></image> / <image>url</image>.
+  for (const m of b.matchAll(/<itunes:image\b([^>]*?)\/?>/gi)) {
+    const cand = imageCandidate(attrVal(m[1], 'href') || attrVal(m[1], 'url'), baseUrl, m[1]);
+    if (cand) return cand.url;
+  }
+  const imageTag = tagText(b, ['image']);
+  if (imageTag) {
+    const inner = tagText(imageTag, ['url']) || imageTag;
+    const cand = imageCandidate(inner, baseUrl);
+    if (cand) return cand.url;
+  }
+  // First <img> in description / content:encoded / summary / content.
+  for (const name of ['content:encoded', 'description', 'summary', 'content', 'media:description']) {
+    const found = imgFromHtml(tagText(b, [name]), baseUrl);
+    if (found) return found;
+  }
+  return null;
+}
+function imageFromJsonValue(v, baseUrl) {
+  if (!v) return null;
+  if (typeof v === 'string') return imgFromHtml(v, baseUrl) || cleanImageUrl(v, baseUrl);
+  if (Array.isArray(v)) {
+    for (const el of v) { const r = imageFromJsonValue(el, baseUrl); if (r) return r; }
+    return null;
+  }
+  if (typeof v === 'object') {
+    for (const k of ['url', 'src', 'href', 'cdnUrl', 'image', 'thumbnail', 'cover', 'pic', 'imageUrl', 'thumbnailUrl']) {
+      const r = imageFromJsonValue(v[k], baseUrl);
+      if (r) return r;
+    }
+  }
+  return null;
+}
+export function extractJsonImage(d, row, baseUrl) {
+  const keys = ['image', 'thumbnail', 'cover', 'pic', 'img', 'imageUrl', 'image_url', 'thumbnailUrl', 'thumbnail_url',
+    'coverImage', 'cover_image', 'mainImage', 'main_image', 'originalImage', 'thumbnails', 'photo', 'picture', 'images', 'photos', 'media', 'ogImage', 'og_image'];
+  for (const obj of [d, row]) {
+    if (!obj || typeof obj !== 'object') continue;
+    for (const k of keys) {
+      const r = imageFromJsonValue(obj[k], baseUrl);
+      if (r) return r;
+    }
+  }
+  return imgFromHtml(d?.description || d?.content || row?.description || '', baseUrl);
+}
+
 export function parseXml(xml, src) {
   const blocks = [
     ...String(xml).matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi),
@@ -93,7 +235,8 @@ export function parseXml(xml, src) {
     if (title.length < 4 || !/^https?:\/\//.test(url)) continue;
     const summary = truncate(stripHtml(tagText(block, ['description', 'summary', 'media:description'])), SUMMARY_MAX);
     const ts = parseDate(tagText(block, ['pubDate', 'published', 'dc:date', 'updated', 'date']));
-    items.push(mkItem(src, { title, summary, url, ts }));
+    const image = extractImage(block, url || src.url);
+    items.push(mkItem(src, { title, summary, url, ts, image }));
   }
   return items;
 }
@@ -113,12 +256,13 @@ export function parseJsonItems(jsonText, src) {
       summary: truncate(stripHtml(d.description || ''), SUMMARY_MAX),
       url,
       ts: parseDate(d.publishTime),
+      image: extractJsonImage(d, row, url || src.url),
     }));
   }
   return items;
 }
 
-function mkItem(src, { title, summary, url, ts }) {
+function mkItem(src, { title, summary, url, ts, image }) {
   const cleanUrl = normalizeUrl(url);
   return {
     id: hash64(cleanUrl),
@@ -131,6 +275,7 @@ function mkItem(src, { title, summary, url, ts }) {
     summary: summary || '',
     summary_zh: src.lang === 'zh' ? (summary || '') : null,
     url: cleanUrl,
+    image: cleanImageUrl(image, cleanUrl),
     published_at: ts ? new Date(ts).toISOString() : null,
     _ts: ts || 0,
     _weight: src.weight || 0,
@@ -157,7 +302,8 @@ export function finalizeItems(items, now = Date.now()) {
     if (it._ts && (now - it._ts > WINDOW_MS)) continue;
     if (it._ts > now + 3600 * 1000) it._ts = now, it.published_at = new Date(now).toISOString();
     const fp = titleFingerprint(it.title);
-    if (byUrl.has(it.url) || (fp.length >= 12 && byTitle.has(fp))) continue;
+    const dup = byUrl.get(it.url) || (fp.length >= 12 ? byTitle.get(fp) : null);
+    if (dup) { if (!dup.image && it.image) dup.image = it.image; continue; }
     byUrl.set(it.url, it); if (fp.length >= 12) byTitle.set(fp, it);
     kept.push(it);
   }
@@ -279,6 +425,7 @@ export function slimItem(it) {
     title_zh_hans: it.title_zh_hans ?? null,
     summary_zh_hans: it.summary_zh_hans ? truncate(it.summary_zh_hans, 120) : (it.summary_zh_hans ?? null),
     url: it.url,
+    image: it.image ?? null,
     published_at: it.published_at,
   };
 }
@@ -292,6 +439,8 @@ export function mergeDay(existing, incoming) {
     if (!prev.summary_zh && it.summary_zh) prev.summary_zh = truncate(it.summary_zh, 120);
     if (!prev.title_zh_hans && it.title_zh_hans) prev.title_zh_hans = it.title_zh_hans;
     if (!prev.summary_zh_hans && it.summary_zh_hans) prev.summary_zh_hans = truncate(it.summary_zh_hans, 120);
+    if (!prev.image && it.image) prev.image = it.image;
+    else if (prev.image === undefined) prev.image = null;
   }
   return [...byId.values()].sort((a, b) => (Date.parse(b.published_at) || 0) - (Date.parse(a.published_at) || 0));
 }
