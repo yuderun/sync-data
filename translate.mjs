@@ -93,7 +93,7 @@ async function geminiBatch(texts, { apiKey, model, fetchImpl, mode = 'en' }) {
     },
   );
   const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status} ${(data?.error?.message || '').slice(0, 160)}`);
   const raw = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
   const arr = JSON.parse(raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
   if (!Array.isArray(arr) || arr.length !== texts.length || arr.some(x => typeof x !== 'string')) {
@@ -125,14 +125,14 @@ export function runLocal(texts, { pythonBin, scriptPath, timeoutMs = 240000 } = 
 
 export function createTranslator({ env = {}, cache = {}, fetchImpl = fetch, runLocalImpl = null } = {}) {
   const apiKey = env.GEMINI_API_KEY || '';
-  const model = env.GEMINI_MODEL || 'gemini-2.5-flash-lite';
+  const model = env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
   const maxReq = Math.max(0, parseInt(env.GEMINI_MAX_REQUESTS || '40', 10) || 40); // 单轮请求上限，护免费额度
   const pythonBin = env.PYTHON_BIN || 'python3';
   const scriptPath = env.TRANSLATE_SCRIPT || join(HERE, 'translate.py');
   const local = runLocalImpl || (texts => runLocal(texts, { pythonBin, scriptPath }));
 
   return async function translateItems(items) {
-    const stats = { needed: 0, cache_hits: 0, translated: 0, failed: 0, chars: 0, engine: 'none', g_requests: 0, g_errors: 0, hans: 0 };
+    const stats = { needed: 0, cache_hits: 0, translated: 0, failed: 0, chars: 0, engine: 'none', g_requests: 0, g_errors: 0, hans: 0, model };
     const engines = new Set();
     let reqLeft = apiKey ? maxReq : 0;
 
@@ -164,7 +164,7 @@ export function createTranslator({ env = {}, cache = {}, fetchImpl = fetch, runL
             stats.translated++; stats.chars += e.source.length;
           });
           engines.add('g');
-        } catch { stats.g_errors++; failed.push(...batch); }
+        } catch (e) { stats.g_errors++; if (!stats.g_error) stats.g_error = String(e.message || e).slice(0, 200); failed.push(...batch); if (stats.g_errors >= 3) { failed.push(...queue.slice(i + BATCH)); break; } }
       }
       rest = failed;
     }
@@ -220,7 +220,7 @@ export function createTranslator({ env = {}, cache = {}, fetchImpl = fetch, runL
             }
           });
           engines.add('g');
-        } catch { stats.g_errors++; }
+        } catch (e) { stats.g_errors++; if (!stats.g_error) stats.g_error = String(e.message || e).slice(0, 200); if (stats.g_errors >= 3) break; }
       }
     }
 
