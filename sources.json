@@ -487,6 +487,58 @@
    "timeout_ms": 10000,
    "enabled": true,
    "exclude_title": "Author Correction"
+  },
+  {
+   "id": "s42",
+   "name": "Liberty Times",
+   "media": "自由时报",
+   "lang": "zh",
+   "kind": "rss",
+   "cat": "world",
+   "url": "https://news.ltn.com.tw/rss/all.xml",
+   "limit": 30,
+   "weight": 7,
+   "timeout_ms": 10000,
+   "enabled": true
+  },
+  {
+   "id": "s43",
+   "name": "Newtalk",
+   "media": "新头壳",
+   "lang": "zh",
+   "kind": "rss",
+   "cat": "world",
+   "url": "https://newtalk.tw/rss/all",
+   "limit": 25,
+   "weight": 6,
+   "timeout_ms": 10000,
+   "enabled": true
+  },
+  {
+   "id": "s44",
+   "name": "RTHK International",
+   "media": "香港电台·国际",
+   "lang": "zh",
+   "kind": "rss",
+   "cat": "world",
+   "url": "https://rthk.hk/rthk/news/rss/c_expressnews_cinternational.xml",
+   "limit": 20,
+   "weight": 7,
+   "timeout_ms": 10000,
+   "enabled": true
+  },
+  {
+   "id": "s45",
+   "name": "RTHK Finance",
+   "media": "香港电台·财经",
+   "lang": "zh",
+   "kind": "rss",
+   "cat": "finance",
+   "url": "https://rthk.hk/rthk/news/rss/c_expressnews_cfinance.xml",
+   "limit": 20,
+   "weight": 7,
+   "timeout_ms": 10000,
+   "enabled": true
   }
  ]
 }
