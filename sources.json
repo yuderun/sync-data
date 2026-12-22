@@ -228,19 +228,6 @@
    "enabled": true
   },
   {
-   "id": "s21",
-   "name": "ESPN Top News",
-   "media": "ESPN",
-   "lang": "en",
-   "kind": "rss",
-   "cat": "sports",
-   "url": "https://www.espn.com/espn/rss/news",
-   "limit": 30,
-   "weight": 7,
-   "timeout_ms": 8000,
-   "enabled": true
-  },
-  {
    "id": "s23",
    "name": "STAT News",
    "media": "STAT",
@@ -302,19 +289,6 @@
    "cat": "world",
    "url": "https://www.japantimes.co.jp/feed/",
    "limit": 25,
-   "weight": 7,
-   "timeout_ms": 10000,
-   "enabled": true
-  },
-  {
-   "id": "s30",
-   "name": "Times of Israel",
-   "media": "以色列时报",
-   "lang": "en",
-   "kind": "rss",
-   "cat": "world",
-   "url": "https://www.timesofisrael.com/feed/",
-   "limit": 20,
    "weight": 7,
    "timeout_ms": 10000,
    "enabled": true
