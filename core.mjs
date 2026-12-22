@@ -276,6 +276,8 @@ export function slimItem(it) {
     title_zh: it.title_zh ?? null,
     summary: truncate(it.summary || '', 160),
     summary_zh: it.summary_zh ? truncate(it.summary_zh, 120) : (it.summary_zh ?? null),
+    title_zh_hans: it.title_zh_hans ?? null,
+    summary_zh_hans: it.summary_zh_hans ? truncate(it.summary_zh_hans, 120) : (it.summary_zh_hans ?? null),
     url: it.url,
     published_at: it.published_at,
   };
@@ -288,6 +290,8 @@ export function mergeDay(existing, incoming) {
     if (!prev) { byId.set(it.id, slimItem(it)); continue; }
     if (!prev.title_zh && it.title_zh) prev.title_zh = it.title_zh;
     if (!prev.summary_zh && it.summary_zh) prev.summary_zh = truncate(it.summary_zh, 120);
+    if (!prev.title_zh_hans && it.title_zh_hans) prev.title_zh_hans = it.title_zh_hans;
+    if (!prev.summary_zh_hans && it.summary_zh_hans) prev.summary_zh_hans = truncate(it.summary_zh_hans, 120);
   }
   return [...byId.values()].sort((a, b) => (Date.parse(b.published_at) || 0) - (Date.parse(a.published_at) || 0));
 }

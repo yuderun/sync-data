@@ -66,10 +66,19 @@ export function pruneCache(cache, { maxAgeMs = 14 * 24 * 3600 * 1000, maxEntries
   return cache;
 }
 
-async function geminiBatch(texts, { apiKey, model, fetchImpl }) {
-  const prompt = 'Translate each string in the JSON array from English to Simplified Chinese news style. '
-    + 'Keep numbers, dates, abbreviations and proper names accurate (Trump=特朗普, Putin=普京, Zelensky=泽连斯基, Federal Reserve=美联储, White House=白宫). Headlines concise, no added commentary, no missing clauses. '
-    + 'Return only a JSON array of strings with the same length and order.\n'
+const TRAD_SOURCES = new Set(['s11', 's42', 's43', 's44', 's45']); // 台港繁体源
+
+async function geminiBatch(texts, { apiKey, model, fetchImpl, mode = 'en' }) {
+  const rules = mode === 'hans'
+    ? '把 JSON 数组中每条繁体中文逐字转换为简体中文，只换字形不改措辞、不用大陆化用词替换台港用语，不增删任何内容。'
+    : '把 JSON 数组中每条英文译成简体中文新闻体，语法通顺、符合中文表达习惯。'
+      + '标题部分主语前置、尽量控制在 18–32 字；摘要完整不丢分句。'
+      + '不增删事实、不加评论、不臆测。数字、日期、百分比、金额一律保留阿拉伯数字原样。'
+      + '专名统一：Trump=特朗普，Biden=拜登，Putin=普京，Zelensky=泽连斯基，Netanyahu=内塔尼亚胡，'
+      + 'White House=白宫，Pentagon=五角大楼，Congress=国会，Federal Reserve=美联储，EU=欧盟，NATO=北约，UN=联合国，WHO=世卫组织。';
+  const prompt = rules
+    + '每条字符串中若含分隔符 " ||| "，必须原样保留在译文对应位置（分隔符前是标题、后是摘要）。'
+    + '只返回 JSON 字符串数组，长度与顺序与输入完全一致，不要任何解释。\n'
     + JSON.stringify(texts);
   const res = await fetchImpl(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
@@ -117,33 +126,36 @@ export function runLocal(texts, { pythonBin, scriptPath, timeoutMs = 240000 } = 
 export function createTranslator({ env = {}, cache = {}, fetchImpl = fetch, runLocalImpl = null } = {}) {
   const apiKey = env.GEMINI_API_KEY || '';
   const model = env.GEMINI_MODEL || 'gemini-2.5-flash-lite';
+  const maxReq = Math.max(0, parseInt(env.GEMINI_MAX_REQUESTS || '40', 10) || 40); // 单轮请求上限，护免费额度
   const pythonBin = env.PYTHON_BIN || 'python3';
   const scriptPath = env.TRANSLATE_SCRIPT || join(HERE, 'translate.py');
   const local = runLocalImpl || (texts => runLocal(texts, { pythonBin, scriptPath }));
 
   return async function translateItems(items) {
-    const stats = { needed: 0, cache_hits: 0, translated: 0, failed: 0, chars: 0, engine: 'none' };
+    const stats = { needed: 0, cache_hits: 0, translated: 0, failed: 0, chars: 0, engine: 'none', g_requests: 0, g_errors: 0, hans: 0 };
+    const engines = new Set();
+    let reqLeft = apiKey ? maxReq : 0;
+
+    // ---- 英文 -> 简体 ----
     const todo = items.filter(i => i.lang === 'en' && !i.title_zh);
     stats.needed = todo.length;
-    if (!todo.length) return stats;
-
     const pending = [];
     for (const item of todo) {
       const summary = truncate(item.summary || '', SUMMARY_MAX);
       const source = summary ? item.title + SEP + summary : item.title;
       const entry = { item, summary, source, keyG: hash64('g:' + source), keyA: hash64('a2:' + source) };
-      const hit = (apiKey && cache[entry.keyG]?.zh) ? cache[entry.keyG] : (cache[entry.keyA]?.zh ? cache[entry.keyA] : null);
-      if (hit) { apply(item, hit.zh, !!summary); stats.cache_hits++; }
+      // 有 key 时只认 Gemini 缓存，旧离线译文重译升级；无 key 才吃离线缓存
+      const hit = apiKey ? cache[entry.keyG] : cache[entry.keyA];
+      if (hit?.zh) { apply(item, hit.zh, !!summary); stats.cache_hits++; }
       else pending.push(entry);
     }
-    if (!pending.length) { stats.engine = 'cache'; pruneCache(cache); return stats; }
-
-    const engines = new Set();
     let rest = pending;
-    if (apiKey) {
-      const failed = [];
-      for (let i = 0; i < pending.length; i += BATCH) {
-        const batch = pending.slice(i, i + BATCH);
+    if (apiKey && pending.length) {
+      const queue = pending.slice(0, reqLeft * BATCH);
+      const failed = pending.slice(queue.length);
+      for (let i = 0; i < queue.length; i += BATCH) {
+        const batch = queue.slice(i, i + BATCH);
+        stats.g_requests++; reqLeft--;
         try {
           const out = await geminiBatch(batch.map(e => e.source), { apiKey, model, fetchImpl });
           batch.forEach((e, j) => {
@@ -152,12 +164,19 @@ export function createTranslator({ env = {}, cache = {}, fetchImpl = fetch, runL
             stats.translated++; stats.chars += e.source.length;
           });
           engines.add('g');
-        } catch { failed.push(...batch); }
+        } catch { stats.g_errors++; failed.push(...batch); }
       }
       rest = failed;
     }
-    for (let i = 0; i < rest.length; i += BATCH) {
-      const chunk = rest.slice(i, i + BATCH);
+    // 回落：先离线缓存，再离线模型
+    const localTodo = [];
+    for (const e of rest) {
+      const hit = cache[e.keyA];
+      if (hit?.zh) { apply(e.item, hit.zh, !!e.summary); stats.cache_hits++; }
+      else localTodo.push(e);
+    }
+    for (let i = 0; i < localTodo.length; i += BATCH) {
+      const chunk = localTodo.slice(i, i + BATCH);
       try {
         const flat = [];
         for (const e of chunk) { flat.push(e.item.title); if (e.summary) flat.push(e.summary); }
@@ -174,8 +193,49 @@ export function createTranslator({ env = {}, cache = {}, fetchImpl = fetch, runL
         stats.failed += chunk.length;
       }
     }
-    stats.engine = engines.size > 1 ? 'mixed' : (engines.values().next().value || 'none');
+
+    // ---- 台港繁体 -> 简体（保留原文 title/summary，另产 *_zh_hans）----
+    if (apiKey) {
+      const hansTodo = items.filter(i => i.lang === 'zh' && TRAD_SOURCES.has(i.source) && !i.title_zh_hans);
+      const hansPending = [];
+      for (const item of hansTodo) {
+        const summary = truncate(item.summary || '', SUMMARY_MAX);
+        const source = summary ? item.title + SEP + summary : item.title;
+        const entry = { item, summary, source, keyH: hash64('h:' + source) };
+        const hit = cache[entry.keyH];
+        if (hit?.zh) { applyHans(item, hit.zh, !!summary); stats.hans++; }
+        else hansPending.push(entry);
+      }
+      const queue = hansPending.slice(0, reqLeft * BATCH);
+      for (let i = 0; i < queue.length; i += BATCH) {
+        const batch = queue.slice(i, i + BATCH);
+        stats.g_requests++; reqLeft--;
+        try {
+          const out = await geminiBatch(batch.map(e => e.source), { apiKey, model, fetchImpl, mode: 'hans' });
+          batch.forEach((e, j) => {
+            if (out[j] && out[j].length >= e.source.length * 0.5) {
+              cache[e.keyH] = { zh: out[j], ts: Date.now(), engine: 'h' };
+              applyHans(e.item, out[j], !!e.summary);
+              stats.hans++;
+            }
+          });
+          engines.add('g');
+        } catch { stats.g_errors++; }
+      }
+    }
+
+    stats.engine = engines.size > 1 ? 'mixed' : (engines.values().next().value || (stats.cache_hits ? 'cache' : 'none'));
     pruneCache(cache);
     return stats;
   };
+}
+
+function applyHans(item, zh, hadSummary) {
+  let t = zh, sum = null;
+  if (hadSummary && zh.includes(SEP.trim())) {
+    const [a, ...rest] = zh.split(/\s*\|\|\|\s*/);
+    t = a; sum = rest.join(' ');
+  }
+  item.title_zh_hans = cleanZh(t) || null;
+  item.summary_zh_hans = hadSummary ? (cleanZh(sum || '') || null) : '';
 }
