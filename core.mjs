@@ -321,9 +321,13 @@ export function finalizeItems(items, now = Date.now()) {
       it.date = dayKeyBjEnrich(now);
     }
     const fp = titleFingerprint(it.title);
-    const dup = byUrl.get(it.url) || (fp.length >= 12 ? byTitle.get(fp) : null);
+    // 标题去重只在同源内生效：同题多家报道是「多家对照」的原料，跨源
+    // 同标题（不同 URL）必须全部保留。URL 去重仍全局——条目 id 由 URL
+    // 哈希生成，同 URL 跨源保留会造成 id 碰撞。
+    const titleKey = fp.length >= 12 ? `${it.source || ''}\u0000${fp}` : null;
+    const dup = byUrl.get(it.url) || (titleKey ? byTitle.get(titleKey) : null);
     if (dup) { if (!dup.image && it.image) dup.image = it.image; continue; }
-    byUrl.set(it.url, it); if (fp.length >= 12) byTitle.set(fp, it);
+    byUrl.set(it.url, it); if (titleKey) byTitle.set(titleKey, it);
     kept.push(it);
   }
   kept.sort((a, b) => b._ts - a._ts);
@@ -332,18 +336,120 @@ export function finalizeItems(items, now = Date.now()) {
   return kept.slice(0, MAX_ITEMS).map(({ _ts, _weight, _raw, points, key_numbers, ...rest }) => rest);
 }
 
+
+/* ---------- 安全抓取：SSRF 防护 + 响应体上限 ----------
+   威胁模型：源配置可信，但源站可能被劫持/开放重定向，条目 URL 与
+   图片 URL 更是源站给的不可信输入。规则：
+   - 只允许 http/https，拒绝带凭据的 URL；
+   - 拒绝 localhost/*.local/*.internal 及私网/回环/链路本地/保留
+     字面 IP（含 IPv4-mapped IPv6、十进制/十六进制整数写法）；
+   - 重定向手动逐跳校验（最多 5 跳），不让 fetch 自动跟进内网；
+   - 响应体流式封顶，content-length 谎报/缺失也挡得住（gzip 炸弹
+     按解压后字节计）。
+   残余风险：域名解析到私网（DNS rebinding/TOCTOU）不在此层拦截——
+   需解析后钉 IP 才能根除，会破坏 TLS SNI/证书校验与 CDN 调度；
+   当前以「配置可信 + 逐跳字面校验」为界，记录在案。 */
+export const MAX_FEED_BYTES = 10 * 1024 * 1024;
+
+function ipv4Parts(host) {
+  // 识别 a.b.c.d 及单整数（十进制/0x 十六进制）写法，返回 [a,b,c,d] 或 null
+  let n = null;
+  if (/^0x[0-9a-f]+$/i.test(host)) n = parseInt(host, 16);
+  else if (/^\d+$/.test(host)) n = Number(host);
+  if (n != null) {
+    if (!Number.isSafeInteger(n) || n < 0 || n > 0xffffffff) return null;
+    return [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+  }
+  const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return null;
+  const parts = m.slice(1).map(Number);
+  return parts.every(x => x <= 255) ? parts : null;
+}
+export function isPrivateHost(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!host || host === 'localhost' || host.endsWith('.localhost') ||
+      host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.home.arpa')) return true;
+  const v4 = ipv4Parts(host);
+  if (v4) {
+    const [a, b] = v4;
+    return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127) || (a === 192 && b === 0) ||
+      (a === 198 && (b === 18 || b === 19)) || a >= 240;
+  }
+  if (host.includes(':')) { // IPv6 字面量
+    const mapped = host.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+    if (mapped) return isPrivateHost(mapped[1]);
+    return host === '::1' || host === '::' || /^fe[89ab]/.test(host) ||
+      /^f[cd]/.test(host) || /^ff/.test(host) || host.startsWith('::ffff:');
+  }
+  return false;
+}
+export function validateFetchUrl(raw) {
+  let u;
+  try { u = new URL(String(raw)); } catch { return null; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+  if (u.username || u.password) return null;
+  if (isPrivateHost(u.hostname)) return null;
+  return u;
+}
+// 手动逐跳跟随重定向；每跳都过 validateFetchUrl。返回最终响应
+// （调用方负责读 body，须用 readBodyCapped 封顶）。
+export async function fetchGuarded(fetchImpl, rawUrl, { headers = {}, signal, maxRedirects = 5, method = 'GET', body } = {}) {
+  let url = validateFetchUrl(rawUrl);
+  if (!url) throw new Error('blocked_url');
+  for (let hop = 0; ; hop++) {
+    const res = await fetchImpl(url.toString(), { method, body, signal, headers, redirect: 'manual' });
+    const status = res.status ?? (res.ok ? 200 : 0);
+    if (![301, 302, 303, 307, 308].includes(status)) return res;
+    const loc = res.headers?.get?.('location');
+    res.body?.cancel?.()?.catch?.(() => {});
+    if (!loc || hop >= maxRedirects) throw new Error(`redirect_${status}`);
+    const next = validateFetchUrl(new URL(loc, url).toString());
+    if (!next) throw new Error('blocked_redirect');
+    if (status === 303) { method = 'GET'; body = undefined; }
+    url = next;
+  }
+}
+// 流式读 body 并封顶；超限抛 too_large 并 cancel。无 stream 的
+// mock 响应回落 text()/arrayBuffer() 后再验长（真实 fetch 必有 stream）。
+export async function readBodyCapped(res, maxBytes) {
+  const declared = Number(res.headers?.get?.('content-length'));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    res.body?.cancel?.()?.catch?.(() => {});
+    throw new Error('too_large_declared');
+  }
+  const reader = res.body?.getReader?.();
+  if (reader) {
+    const chunks = []; let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > maxBytes) { reader.cancel().catch(() => {}); throw new Error('too_large'); }
+      chunks.push(Buffer.from(value));
+    }
+    return Buffer.concat(chunks, total);
+  }
+  const buf = res.arrayBuffer ? Buffer.from(await res.arrayBuffer())
+    : Buffer.from(await res.text(), 'utf8');
+  if (buf.length > maxBytes) throw new Error('too_large');
+  return buf;
+}
+
 export async function fetchOne(src, fetchImpl = fetch) {
   const started = Date.now();
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), src.timeout_ms || 8000);
   try {
-    const res = await fetchImpl(src.url, {
+    const res = await fetchGuarded(fetchImpl, src.url, {
       signal: ctrl.signal,
       headers: { 'User-Agent': UA, 'Accept': 'application/rss+xml, application/atom+xml, application/xml, application/json, text/xml;q=0.9, */*;q=0.5' },
-      redirect: 'follow',
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const text = await res.text();
+    const maxBytes = Math.min(20 * 1024 * 1024,
+      Math.max(64 * 1024, Number(src.max_bytes) || MAX_FEED_BYTES));
+    const text = (await readBodyCapped(res, maxBytes)).toString('utf8');
     let items = src.kind === 'json' ? parseJsonItems(text, src) : parseXml(text, src);
     if (src.exclude_title) {
       const re = new RegExp(src.exclude_title, 'i');
