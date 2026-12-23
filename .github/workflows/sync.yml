@@ -11,7 +11,8 @@ permissions:
 concurrency:
   group: sync
   cancel-in-progress: false
-
+env:
+  CONTENT_CACHE: '1'
 jobs:
   sync:
     runs-on: ubuntu-latest
