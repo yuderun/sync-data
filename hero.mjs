@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { writeFile, mkdir, readdir, unlink, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PAYWALL_MEDIA, PAYWALL_SOURCES, isRightsExcluded } from './item-fields.mjs';
-import { UA } from './core.mjs';
+import { UA, fetchGuarded } from './core.mjs';
 
 export const HERO = {
   maxCount: 2,
@@ -150,7 +150,7 @@ export async function downloadHeroImage(fetchImpl, url, { timeoutMs = 10000 } = 
     return Promise.race([p, deadline]);
   };
   try {
-    const r = await race(fetchImpl(url, { signal: ctl.signal, headers: { 'user-agent': UA } }));
+    const r = await race(fetchGuarded(fetchImpl, url, { signal: ctl.signal, headers: { 'user-agent': UA } })); // 逐跳校验重定向，防跳内网
     if (!r.ok) return { ok: false, reason: 'http_' + r.status };
     const ctype = r.headers?.get?.('content-type') || '';
     if (ctype && !/^image\//i.test(ctype)) return { ok: false, reason: 'content_type' };

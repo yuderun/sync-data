@@ -6,7 +6,7 @@
 // 不做逐字全文镜像——节选总量封顶且标注来源、链回原文；提取失败降级摘要。
 // 编排（配额/落盘/索引/翻译/修剪）在 content-orchestrate.mjs。
 import { pointsExcluded } from './enrich.mjs';
-import { UA } from './core.mjs';
+import { UA, fetchGuarded } from './core.mjs';
 
 export const CACHE_VERSION = 1;
 export const RETENTION_DAYS = 14;
@@ -250,10 +250,10 @@ export async function fetchBodies(plan, { fetchImpl = fetch, concurrency = 6, ti
       if (Date.now() >= deadlineAt) return;
       const entry = plan[i++];
       const { it } = entry;
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), timeoutMs);
       try {
-        const ctl = new AbortController();
-        const t = setTimeout(() => ctl.abort(), timeoutMs);
-        const r = await fetchImpl(it.url, { signal: ctl.signal, headers: { 'user-agent': UA } });
+        const r = await fetchGuarded(fetchImpl, it.url, { signal: ctl.signal, headers: { 'user-agent': UA } }); // 逐跳校验重定向，防跳内网
         if (!r.ok) { clearTimeout(t); out.set(it.id, { ok: false, reason: 'http_' + r.status }); continue; }
         if (entry.hosts?.length && r.url) {
           let finalHost = '';
@@ -280,6 +280,7 @@ export async function fetchBodies(plan, { fetchImpl = fetch, concurrency = 6, ti
         const body = extractBody(text);
         out.set(it.id, body.ok ? { ok: true, distilled: distill(it, body) } : { ok: false, reason: body.reason });
       } catch (e) {
+        clearTimeout(t);
         out.set(it.id, { ok: false, reason: e.name === 'AbortError' ? 'timeout' : 'fetch_error' });
       }
     }
