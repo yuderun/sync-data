@@ -1,0 +1,320 @@
+{
+ "default": "summary_only",
+ "excluded_domains": [
+  "yna.co.kr",
+  "bloomberg.com",
+  "nytimes.com",
+  "marketwatch.com",
+  "wsj.com",
+  "ft.com",
+  "economist.com"
+ ],
+ "excluded_media": [
+  "韩联社",
+  "彭博社",
+  "纽约时报",
+  "MarketWatch",
+  "华尔街日报",
+  "金融时报",
+  "经济学人",
+  "Financial Times",
+  "The Economist"
+ ],
+ "note": "access: full=article body may be fetched for excerpt distillation; summary_only=never fetch body, feed summary only (metered/freemium/mixed paywall, or unreviewed); exclude=never fetch body and never distill (explicit no-reuse notice or hard paywall). Unknown source ids fall back to default. Article URL host must match the source hosts list; syndicated or aggregator copies on other hosts are not fetched. Metered paywalls are summary_only even when full text is present in HTML: automated fetching at volume would exceed the free allowance the meter grants.",
+ "reviewed": "2026-12-23",
+ "sources": {
+  "s02": {
+   "access": "full",
+   "hosts": [
+    "bbc.com",
+    "bbc.co.uk"
+   ],
+   "reason": "public broadcaster, articles free to read"
+  },
+  "s03": {
+   "access": "full",
+   "hosts": [
+    "aljazeera.com"
+   ],
+   "reason": "free to read, no article paywall"
+  },
+  "s04": {
+   "access": "full",
+   "hosts": [
+    "dw.com"
+   ],
+   "reason": "public broadcaster, free to read"
+  },
+  "s05": {
+   "access": "summary_only",
+   "hosts": [
+    "scmp.com"
+   ],
+   "reason": "metered paywall since 2020, limited free articles then subscription"
+  },
+  "s06": {
+   "access": "summary_only",
+   "hosts": [
+    "straitstimes.com"
+   ],
+   "reason": "freemium/metered, premium stories for subscribers"
+  },
+  "s07": {
+   "access": "exclude",
+   "hosts": [
+    "nytimes.com"
+   ],
+   "reason": "hard/metered paywall, on exclusion list"
+  },
+  "s08": {
+   "access": "full",
+   "hosts": [
+    "dw.com"
+   ],
+   "reason": "public broadcaster, free to read"
+  },
+  "s09": {
+   "access": "full",
+   "hosts": [
+    "bbc.com",
+    "bbc.co.uk"
+   ],
+   "reason": "public broadcaster, articles free to read"
+  },
+  "s10": {
+   "access": "exclude",
+   "hosts": [
+    "yna.co.kr"
+   ],
+   "reason": "explicit notice prohibiting unauthorized reproduction and AI use"
+  },
+  "s11": {
+   "access": "full",
+   "hosts": [
+    "hk01.com"
+   ],
+   "reason": "news articles free to read; paywall markers still downgrade per article"
+  },
+  "s13": {
+   "access": "summary_only",
+   "hosts": [
+    "washingtonpost.com"
+   ],
+   "reason": "metered paywall, small free allowance then subscription"
+  },
+  "s14": {
+   "access": "full",
+   "hosts": [
+    "npr.org"
+   ],
+   "reason": "public media, free to read"
+  },
+  "s15": {
+   "access": "full",
+   "hosts": [
+    "abc.net.au"
+   ],
+   "reason": "public broadcaster, free to read"
+  },
+  "s16": {
+   "access": "exclude",
+   "hosts": [
+    "bloomberg.com"
+   ],
+   "reason": "paywall, on exclusion list"
+  },
+  "s17": {
+   "access": "summary_only",
+   "hosts": [
+    "technologyreview.com"
+   ],
+   "reason": "metered paywall, a few free articles per month"
+  },
+  "s18": {
+   "access": "full",
+   "hosts": [
+    "electrek.co"
+   ],
+   "reason": "free to read, ad supported"
+  },
+  "s19": {
+   "access": "full",
+   "hosts": [
+    "cleantechnica.com"
+   ],
+   "reason": "free to read, ad supported"
+  },
+  "s20": {
+   "access": "full",
+   "hosts": [
+    "bbc.com",
+    "bbc.co.uk"
+   ],
+   "reason": "public broadcaster, articles free to read"
+  },
+  "s23": {
+   "access": "summary_only",
+   "hosts": [
+    "statnews.com"
+   ],
+   "reason": "freemium, most content behind STAT+ paywall, free stories need registration"
+  },
+  "s26": {
+   "access": "full",
+   "hosts": [
+    "breakingdefense.com"
+   ],
+   "reason": "trade press free to read; gated items downgrade on paywall markers"
+  },
+  "s27": {
+   "access": "full",
+   "hosts": [
+    "defensenews.com"
+   ],
+   "reason": "trade press free to read; gated items downgrade on paywall markers"
+  },
+  "s28": {
+   "access": "full",
+   "hosts": [
+    "warontherocks.com"
+   ],
+   "reason": "free to read, membership is voluntary support"
+  },
+  "s29": {
+   "access": "summary_only",
+   "hosts": [
+    "japantimes.co.jp"
+   ],
+   "reason": "metered paywall, limited free articles then subscription"
+  },
+  "s31": {
+   "access": "full",
+   "hosts": [
+    "independent.co.uk"
+   ],
+   "reason": "free to read, registration prompts only"
+  },
+  "s32": {
+   "access": "full",
+   "hosts": [
+    "sky.com"
+   ],
+   "reason": "free to read, no article paywall"
+  },
+  "s33": {
+   "access": "full",
+   "hosts": [
+    "cnbc.com"
+   ],
+   "reason": "main news free to read; Pro items downgrade on paywall markers"
+  },
+  "s34": {
+   "access": "exclude",
+   "hosts": [
+    "marketwatch.com"
+   ],
+   "reason": "paywall, on exclusion list"
+  },
+  "s35": {
+   "access": "full",
+   "hosts": [
+    "arstechnica.com"
+   ],
+   "reason": "free to read with ads, subscription removes ads"
+  },
+  "s36": {
+   "access": "full",
+   "hosts": [
+    "theverge.com"
+   ],
+   "reason": "free to read, ad supported"
+  },
+  "s37": {
+   "access": "full",
+   "hosts": [
+    "techcrunch.com"
+   ],
+   "reason": "main news free to read; gated items downgrade on paywall markers"
+  },
+  "s38": {
+   "access": "full",
+   "hosts": [
+    "spectrum.ieee.org"
+   ],
+   "reason": "magazine articles free to read"
+  },
+  "s39": {
+   "access": "full",
+   "hosts": [
+    "oilprice.com"
+   ],
+   "reason": "main news free to read; premium items downgrade on paywall markers"
+  },
+  "s41": {
+   "access": "summary_only",
+   "hosts": [
+    "nature.com"
+   ],
+   "reason": "mixed access, research content subscription-only, news free; default no fetch"
+  },
+  "s42": {
+   "access": "full",
+   "hosts": [
+    "ltn.com.tw"
+   ],
+   "reason": "free to read, ad supported"
+  },
+  "s43": {
+   "access": "full",
+   "hosts": [
+    "newtalk.tw"
+   ],
+   "reason": "free to read, ad supported"
+  },
+  "s44": {
+   "access": "full",
+   "hosts": [
+    "rthk.hk"
+   ],
+   "reason": "public broadcaster, free to read"
+  },
+  "s45": {
+   "access": "full",
+   "hosts": [
+    "rthk.hk"
+   ],
+   "reason": "public broadcaster, free to read"
+  },
+  "s46": {
+   "access": "full",
+   "hosts": [
+    "bbc.com",
+    "bbc.co.uk"
+   ],
+   "reason": "public broadcaster, articles free to read (source currently disabled)"
+  },
+  "s47": {
+   "access": "full",
+   "hosts": [
+    "theguardian.com"
+   ],
+   "reason": "open access, voluntary contributions (source currently disabled)"
+  },
+  "s48": {
+   "access": "full",
+   "hosts": [
+    "cna.com.tw"
+   ],
+   "reason": "wire news free to read (source currently disabled)"
+  },
+  "s49": {
+   "access": "full",
+   "hosts": [
+    "chinanews.com.cn",
+    "chinanews.com"
+   ],
+   "reason": "free to read (source currently disabled)"
+  }
+ },
+ "version": 1
+}

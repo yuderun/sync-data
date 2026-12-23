@@ -136,6 +136,11 @@ const TRAD_SOURCES = new Set(['s11', 's42', 's43', 's44', 's45']); // 台港繁�
 async function geminiBatch(texts, { apiKey, model, fetchImpl, mode = 'en' }) {
   const rules = mode === 'hans'
     ? '把 JSON 数组中每条繁体中文逐字转换为简体中文，只换字形不改措辞、不用大陆化用词替换台港用语，不增删任何内容。'
+    : mode === 'body'
+    ? '把 JSON 数组中每条英文正文段落完整译成简体中文新闻体，逐句对应、不概括不删句，语法通顺、符合中文表达习惯。'
+      + '不增删事实、不加评论、不臆测。数字、日期、百分比、金额一律保留阿拉伯数字原样。'
+      + '专名统一：Trump=特朗普，Biden=拜登，Putin=普京，Zelensky=泽连斯基，Netanyahu=内塔尼亚胡，'
+      + 'White House=白宫，Pentagon=五角大楼，Congress=国会，Federal Reserve=美联储，EU=欧盟，NATO=北约，UN=联合国，WHO=世卫组织。'
     : '把 JSON 数组中每条英文译成简体中文新闻体，语法通顺、符合中文表达习惯。'
       + '标题部分主语前置、尽量控制在 18–32 字；摘要完整不丢分句。'
       + '不增删事实、不加评论、不臆测。数字、日期、百分比、金额一律保留阿拉伯数字原样。'
@@ -291,6 +296,87 @@ export function createTranslator({ env = {}, cache = {}, fetchImpl = fetch, runL
     stats.engine = engines.size > 1 ? 'mixed' : (engines.values().next().value || (stats.cache_hits ? 'cache' : 'none'));
     pruneCache(cache);
     return stats;
+  };
+}
+
+// 正文段落翻译（节选要点/段落用）：与标题翻译同一管线——同一缓存对象、
+// Gemini 优先、离线模型回落、同一质量门；缓存键 c: 前缀与标题/繁简隔离。
+// 按字符预算打包请求（单请求 ≤10000 字符、≤40 段），英文节选约
+// 5.8 万字符/日 ≈ 6 请求/日。返回与输入等长的数组，失败段为 null
+// （调用方保留原文、后续轮次重试），不抛错阻塞主采集。
+export function createTextTranslator({ env = {}, cache = {}, fetchImpl = fetch, runLocalImpl = null } = {}) {
+  const apiKey = env.GEMINI_API_KEY || '';
+  const model = env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+  const pythonBin = env.PYTHON_BIN || 'python3';
+  const scriptPath = env.TRANSLATE_SCRIPT || join(HERE, 'translate.py');
+  const local = runLocalImpl || (texts => runLocal(texts, { pythonBin, scriptPath }));
+
+  return async function translateTexts(texts) {
+    const stats = { needed: texts.length, cache_hits: 0, translated: 0, failed: 0, chars: 0, engine: 'none', g_requests: 0, g_errors: 0, model };
+    const out = new Array(texts.length).fill(null);
+    const engines = new Set();
+    const pending = [];
+    texts.forEach((text, idx) => {
+      const key = hash64('c:' + text);
+      const hit = cache[key];
+      // 有 key 时只认 Gemini 正文缓存，离线译文重译升级（与标题口径一致）
+      if (hit?.zh && (!apiKey || hit.engine === 'c')) { out[idx] = hit.zh; stats.cache_hits++; }
+      else pending.push({ idx, text, key });
+    });
+    // 字符预算打包
+    const batches = [];
+    let batch = [], batchChars = 0;
+    for (const e of pending) {
+      if (batch.length && (batch.length >= 40 || batchChars + e.text.length > 10000)) {
+        batches.push(batch); batch = []; batchChars = 0;
+      }
+      batch.push(e); batchChars += e.text.length;
+    }
+    if (batch.length) batches.push(batch);
+
+    const accept = (e, zh, engine) => {
+      const cleaned = cleanZh(zh || '');
+      if (cleaned && qualityOk(e.text, cleaned)) {
+        out[e.idx] = cleaned;
+        cache[e.key] = { zh: cleaned, ts: Date.now(), engine };
+        stats.translated++; stats.chars += e.text.length;
+        engines.add(engine);
+        return true;
+      }
+      return false;
+    };
+    for (const b of batches) {
+      let rest = b;
+      if (apiKey && stats.g_errors < 3) {
+        stats.g_requests++;
+        try {
+          const zh = await geminiBatch(b.map(e => e.text), { apiKey, model, fetchImpl, mode: 'body' });
+          rest = b.filter((e, j) => !accept(e, zh[j], 'c'));
+        } catch (e) {
+          stats.g_errors++;
+          if (!stats.g_error) stats.g_error = String(e.message || e).slice(0, 200);
+        }
+      }
+      if (rest.length) {
+        // 回落：先离线缓存，再离线模型
+        const localTodo = [];
+        for (const e of rest) {
+          const hit = cache[e.key];
+          if (hit?.zh) { out[e.idx] = hit.zh; stats.cache_hits++; }
+          else localTodo.push(e);
+        }
+        if (localTodo.length) {
+          try {
+            const zh = await local(localTodo.map(e => e.text));
+            localTodo.forEach((e, j) => accept(e, zh[j], 'ca'));
+          } catch { /* 段落保持 null，调用方重试 */ }
+        }
+      }
+    }
+    stats.failed = out.filter(x => x === null).length;
+    stats.engine = engines.size > 1 ? 'mixed' : (engines.values().next().value || (stats.cache_hits ? 'cache' : 'none'));
+    pruneCache(cache);
+    return { texts: out, stats };
   };
 }
 

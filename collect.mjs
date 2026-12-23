@@ -3,8 +3,12 @@ import { readFile, writeFile, rename, mkdir, readdir, unlink } from 'node:fs/pro
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runSync, dayKeyBj, shiftDay, mergeDay, keepDates, buildIndex } from './core.mjs';
-import { createTranslator } from './translate.mjs';
+import { createTranslator, createTextTranslator } from './translate.mjs';
 import { emptyHistory, recordDay, pruneHistory, queryHistory } from './history.mjs';
+import { runContentCache, loadContentCache, buildFeedContentIndex, contentDir, CONTENT_DAILY_LIMIT } from './content-orchestrate.mjs';
+import { stampItemFields } from './item-fields.mjs';
+import { makeDelta, deltaBaseOf, DELTA_WINDOW_ROUNDS } from './delta.mjs';
+import { runHeroImages } from './hero.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -46,6 +50,57 @@ const { feed } = await runSync({ sources: config.sources, state, translateItems,
 const now = Date.now();
 const today = dayKeyBj(now);
 const yesterday = shiftDay(today, -1);
+// 契约字段（CONTRACT.md）：seq 单调递增持久化于 state，重启不回退。
+state.seq = (Number.isFinite(state.seq) ? state.seq : 0) + 1;
+feed.seq = state.seq;
+// 白名单每轮都读：paywall 盖章要用；缺失时静态集兜底（正文抓取另行 fail-closed）。
+const rights = await readJson(resolve(process.env.CONTENT_RIGHTS_PATH || join(HERE, 'content-rights.json')), null);
+// 正文节选缓存：默认关。开启方式 CONTENT_CACHE=1（可选
+// CONTENT_DAILY_LIMIT，默认 150/日，合法域 0–150，0=不抓只下发存量索引）。
+// 白名单缺失/损坏 fail-closed 整步跳过；本步失败不阻塞主 feed——
+// 回落到存量分片索引，阅读页降级摘要。英文节选走同一翻译缓存
+// （cache.json），故须在 cache 落盘前运行。
+if (process.env.CONTENT_CACHE === '1') {
+  try {
+    const rawLimit = parseInt(process.env.CONTENT_DAILY_LIMIT ?? '', 10);
+    const dailyLimit = Number.isFinite(rawLimit)
+      ? Math.min(CONTENT_DAILY_LIMIT, Math.max(0, rawLimit))
+      : CONTENT_DAILY_LIMIT;
+    const translateTexts = noTranslate ? null : createTextTranslator({ env: process.env, cache });
+    const { skipped, stats, feedContent } = await runContentCache({
+      items: feed.items, rights, dataDir, now, dailyLimit, retentionDays: retention, translateTexts,
+    });
+    if (skipped) {
+      console.error(`CONTENT_CACHE skipped: ${skipped}`);
+    } else {
+      feed.content = feedContent;
+      feed.content_stats = stats;
+      console.log(`content attempted=${stats.attempted} ok=${stats.ok} fail=${stats.fail} ` +
+        `quota=${stats.quota_used}/${stats.quota_limit} translated=${stats.translated} ` +
+        `pending=${stats.translation_pending} indexed=${stats.indexed_ok}`);
+    }
+  } catch (e) {
+    console.error(`CONTENT_CACHE failed, feed continues without new excerpts: ${String(e.message || e).slice(0, 200)}`);
+    try {
+      const { cache: existing } = await loadContentCache(contentDir(dataDir), { now, retentionDays: retention });
+      if (Object.keys(existing.shards).length)
+        feed.content = buildFeedContentIndex(existing, { now, retentionDays: retention });
+    } catch { /* 存量索引也读不了则不带 content 字段，前端降级摘要 */ }
+  }
+}
+// 条目盖章：paywall 恒下发、cs 与 feed.content.items 同源、primary_links 规则产出。
+stampItemFields(feed.items, { rights, contentItems: feed.content?.items || null });
+// 首页大图：默认关。HERO_IMAGE=1 才产（需 sharp，缺失跳过不阻塞 feed）；
+// 选图排除付费/权利排除/视频，变体落 data/img/，条目盖 hero 字段。
+if (process.env.HERO_IMAGE === '1') {
+  try {
+    const heroStats = await runHeroImages(feed.items, { dataDir, day: today });
+    console.log(`hero selected=${heroStats.selected} produced=${heroStats.produced} ` +
+      `failed=${heroStats.failed}${heroStats.skipped ? ' skipped=' + heroStats.skipped : ''}`);
+  } catch (e) {
+    console.error(`HERO_IMAGE failed, feed continues without hero: ${String(e.message || e).slice(0, 200)}`);
+  }
+}
 state.seen = state.seen || {};
 state.archive_meta = state.archive_meta || {};
 const archiveDir = join(dataDir, 'archive');
@@ -112,6 +167,22 @@ if (process.env.HISTORY === '1') {
     week: queryHistory(history, 'week', now),
   });
   }
+}
+// 差分产出（CONTRACT.md §5）：窗口基线哈希存 state.delta_base；窗口外
+// 或建议全量时本轮发布后基线重置到当前轮。meta/delta 与 feed 同轮下发。
+{
+  const base = state.delta_base;
+  const inWindow = base && Number.isFinite(base.seq) &&
+    feed.seq - base.seq <= DELTA_WINDOW_ROUNDS && base.seq < feed.seq;
+  const delta = inWindow ? makeDelta(base, feed)
+    : makeDelta(deltaBaseOf(feed), feed); // 基线=当前：from=to，旧端走全量
+  const feedBytes = Buffer.byteLength(JSON.stringify(feed));
+  const deltaBytes = await writeJsonAtomic(join(dataDir, 'feed-delta.json'), delta);
+  await writeJsonAtomic(join(dataDir, 'feed-meta.json'), {
+    version: 1, seq: feed.seq, generated_at: feed.generated_at,
+    delta_from_seq: delta.from_seq, full_bytes: feedBytes, delta_bytes: deltaBytes,
+  });
+  if (!inWindow || delta.recommend_full) state.delta_base = deltaBaseOf(feed);
 }
 await writeJsonAtomic(join(dataDir, 'feed.json'), feed);
 await writeJsonAtomic(join(dataDir, 'state.json'), state);
