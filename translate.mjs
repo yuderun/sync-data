@@ -8,6 +8,32 @@ export const SUMMARY_MAX = 600; // L1：翻译输入摘要 200->600，与采集�
 const BATCH = 20;
 const HERE = dirname(fileURLToPath(import.meta.url));
 
+// 整轮翻译预算：Gemini 请求硬顶 + 整体截止。标题/繁简/正文三条
+// 管线共享同一 budget 对象（collect 创建后传入），任一管线都不能
+// 把整轮拖过截止或把配额打爆；超限部分走离线回落或顺延下轮，
+// 不重试、不阻塞主采集。env 可调：GEMINI_MAX_REQUESTS_PER_RUN
+// （默认 24，正常轮次 0–3 请求）、TRANSLATE_DEADLINE_MS（默认 240s）。
+export function createTranslateBudget(env = {}, now = Date.now()) {
+  const rawMax = Number(env.GEMINI_MAX_REQUESTS_PER_RUN);
+  const maxRequests = Number.isFinite(rawMax)
+    ? Math.min(200, Math.max(0, Math.floor(rawMax))) : 24;
+  const rawDeadline = Number(env.TRANSLATE_DEADLINE_MS);
+  const deadlineMs = Number.isFinite(rawDeadline) && rawDeadline > 0
+    ? Math.min(900000, Math.max(1000, Math.floor(rawDeadline))) : 240000;
+  return {
+    maxRequests, used: 0, deadlineAt: now + deadlineMs,
+    remainingMs() { return this.deadlineAt - Date.now(); },
+    tryUse() {
+      if (this.used >= this.maxRequests || this.remainingMs() <= 0) return false;
+      this.used++;
+      return true;
+    },
+    exhaustedReason() {
+      return this.remainingMs() <= 0 ? 'deadline' : 'quota';
+    },
+  };
+}
+
 
 // 术语表：机翻后校正常见专名误译（新闻高频）
 const GLOSSARY = [
@@ -19,19 +45,34 @@ const GLOSSARY = [
   [/统计\+/g,'STAT+'],
 ];
 export function cleanZh(zh){
-  let t=String(zh||'').trim();
+  // 先剥掉输入自带的 NUL/私有区字符，占位符才不会与原文撞车。
+  let t=String(zh||'').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ue000-\ue001]/g,'').trim();
   for(const [re,to] of GLOSSARY) t=t.replace(re,to);
+  // 保护 URL/邮箱/实体/时间/千分位：其中的 , : ; ? ! 不是中文标点，
+  // 全角化会写坏（20:15->20：15、1,234,567->1，234，567、URL 断链）。
+  // URL 在中文标点/CJK 处截断（译文常无空格粘连），尾随 ASCII 标点
+  // 不吞进 URL。占位符用私有区字符包裹序号，还原时逐一对回；
+  // 旧版外部包把占位写成字面量 \u0000 文本、还原正则对不上，
+  // 保护段整段丢失——此处占位与还原同源定义，勿改一处漏一处。
   const held = [];
-  t = t.replace(/https?:\/\/\S+|&(?:#\d+|#x[0-9a-f]+|[a-z]{2,});|\d+:\d+|\d+(?:,\d{3})+/gi, m => {
-    held.push(m);
-    return `\u0000${held.length - 1}\u0000`;
-  });
+  const hold = m => { held.push(m); return `\ue000${held.length - 1}\ue001`; };
+  t = t.replace(/https?:\/\/[^\s\u4e00-\u9fff，。；：！？、""''《》【】（）]+/gi, m => {
+      const trail = m.match(/[),.!?;:'"]+$/);
+      return trail ? hold(m.slice(0, -trail[0].length)) + trail[0] : hold(m);
+    })
+    .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, hold)
+    .replace(/&(?:#\d+|#x[0-9a-f]+|[a-z]{2,});/gi, hold)
+    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, hold)          // 时间 20:15 / 20:15:30
+    .replace(/\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b/g, hold);    // 千分位 1,234,567 / 1,234.56
   t=t.replace(/\s*([，。；：！？、])\s*/g,'$1')          // 中文标点去空格
      .replace(/,/g,'，').replace(/;/g,'；').replace(/:/g,'：')
      .replace(/\?/g,'？').replace(/!/g,'！')
-     .replace(/\s{2,}/g,' ').replace(/([\u4e00-\u9fff])\s+([\u4e00-\u9fff])/g,'$1$2')
+     .replace(/\s{2,}/g,' ')
+     .replace(/([\u4e00-\u9fff])\s+([\u4e00-\u9fff])/g,'$1$2')
+     .replace(/([\u4e00-\u9fff])\s+(\ue000)/g,'$1$2')
+     .replace(/(\ue001)\s+([\u4e00-\u9fff])/g,'$1$2')
      .replace(/[，、；：]+$/,'').trim();                    // 去尾随残缺标点
-  t = t.replace(/\u0000(\d+)\u0000/g, (_, i) => held[Number(i)] ?? '');
+  t = t.replace(/\ue000(\d+)\ue001/g, (_, i) => held[Number(i)] ?? '');
   return t;
 }
 // 数字等价判定：金额/数量在英译中时单位必变（$25M->2500万美元、£80K->8万英镑、
@@ -48,64 +89,142 @@ const ZH_UNIT = [
   [/^\s*万/, 1e4], [/^\s*千/, 1e3], [/^\s*百/, 1e2], [/^\s*[%％]/, 1],
 ];
 const ZH_DIGIT = { '零':0,'一':1,'二':2,'两':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9 };
-function zhNumeralValues(s) {
+// 约数标记：数字紧邻 约/近/逾/超过/多/左右、about/around/over/~ 等
+// 时才允许容差（见 numbersMatch）；无标记的整数必须精确对上。
+function approxMarked(str, start, end) {
+  const before = str.slice(Math.max(0, start - 16), start);
+  const after = str.slice(end, end + 8);
+  return /(?:约|近|逾|超过|超|大概|大约|将近|至少|多达|~|≈)\s*$/.test(before) ||
+    /(?:about|around|nearly|almost|roughly|approximately|over|more than|at least|up to|~|≈)\s*$/i.test(before) ||
+    /^\s*(?:多|余|左右|上下|来(?=[\u4e00-\u9fff])|\+|or so\b)/.test(after);
+}
+function zhNumeralTokens(s) {
   const out = [];
   // 十/百/千/万/亿 组合的中文数字（如 二十五万、三亿、十万）
   for (const m of String(s).matchAll(/[零一二两三四五六七八九十百千万亿]+/g)) {
     const t = m[0];
-    if (!/[十百千万亿]/.test(t) && t.length === 1) { out.push(ZH_DIGIT[t]); continue; }
-    let total = 0, section = 0, num = null, ok = true;
-    for (const ch of t) {
-      if (ch in ZH_DIGIT) num = ZH_DIGIT[ch];
-      else if (ch === '十') { section += (num ?? 1) * 10; num = null; }
-      else if (ch === '百') { section += (num ?? 1) * 100; num = null; }
-      else if (ch === '千') { section += (num ?? 1) * 1000; num = null; }
-      else if (ch === '万') { total += (section + (num ?? 0)) * 1e4; section = 0; num = null; }
-      else if (ch === '亿') { total += (section + (num ?? 0)) * 1e8; section = 0; num = null; }
-      else ok = false;
+    // 单个百/千/万/亿多是阿拉伯数字的单位（2500万美元）或约数（数万），
+    // 不是独立数值，登记会造出假的 0 触发数字门误拦。
+    if (t.length === 1 && /[百千万亿]/.test(t)) continue;
+    let value;
+    if (!/[十百千万亿]/.test(t) && t.length === 1) value = ZH_DIGIT[t];
+    else {
+      let total = 0, section = 0, num = null, ok = true;
+      for (const ch of t) {
+        if (ch in ZH_DIGIT) num = ZH_DIGIT[ch];
+        else if (ch === '十') { section += (num ?? 1) * 10; num = null; }
+        else if (ch === '百') { section += (num ?? 1) * 100; num = null; }
+        else if (ch === '千') { section += (num ?? 1) * 1000; num = null; }
+        else if (ch === '万') { total += (section + (num ?? 0)) * 1e4; section = 0; num = null; }
+        else if (ch === '亿') { total += (section + (num ?? 0)) * 1e8; section = 0; num = null; }
+        else ok = false;
+      }
+      if (!ok) continue;
+      value = total + section + (num ?? 0);
     }
-    if (ok) out.push(total + section + (num ?? 0));
+    out.push({
+      value, values: [value],
+      // 万/亿 是量级换算（容差），十/百/千 只是位值写法（整数精确）
+      converted: /[万亿]/.test(t),
+      approx: approxMarked(String(s), m.index, m.index + t.length),
+    });
   }
   return out;
 }
-export function numberValues(s, lang) {
+// 数字 token：value 为归一数值（含单位倍率）；values 含等价备选
+// （1940s -> 1940 或 40，任一对上即算该处对上）；converted 表示
+// 带量级单位换算（M/billion/万/亿/k…），approx 表示约数标记。
+export function numberTokens(s, lang) {
   const str = String(s || '');
   const out = [];
   const re = /\d[\d,]*(?:\.\d+)?/g;
   let m;
   while ((m = re.exec(str))) {
-    let v = parseFloat(m[0].replace(/,/g, ''));
+    const raw = parseFloat(m[0].replace(/,/g, ''));
     const rest = str.slice(re.lastIndex, re.lastIndex + 12);
     const units = lang === 'zh' ? ZH_UNIT : EN_UNIT;
-    for (const [ure, mult] of units) if (ure.test(rest)) { v *= mult; break; }
-    // 年代：1940s 与「40年代 / 1940年代」等价，额外登记年代尾数
-    if (/^s\b/.test(rest) && v >= 1000 && v <= 2999) out.push(v % 100);
-    out.push(v);
+    let mult = 1;
+    for (const [ure, u] of units) if (ure.test(rest)) { mult = u; break; }
+    const value = raw * mult;
+    const values = [value];
+    // 年代：1940s 与「40年代 / 1940年代」等价，尾数作备选值；
+    // 「20世纪40年代」的世纪数 20 是译文多出的解释数，靠
+    // 「extra 单独不拦」放行（见 qualityDetail），不再登记假 token。
+    if (/^s\b/.test(rest) && raw >= 1000 && raw <= 2999) values.push(raw % 100);
+    out.push({
+      value, values,
+      converted: mult !== 1,
+      approx: approxMarked(str, m.index, re.lastIndex),
+    });
   }
-  if (lang === 'zh') out.push(...zhNumeralValues(str));
+  if (lang === 'zh') out.push(...zhNumeralTokens(str));
   return out;
 }
+export function numberValues(s, lang) {
+  return numberTokens(s, lang).flatMap(t => t.values);
+}
 function approxEq(a, b) {
-  if (a === b) return true;
   const d = Math.abs(a - b), base = Math.max(Math.abs(a), Math.abs(b), 1);
   return d / base <= 0.02 || d <= 0.5; // 容忍四舍五入（如 1.94 million -> 约194万）
 }
+// 两处数字是否对上：数值相等（浮点相对误差 1e-9 内）恒对上；
+// 不相等时只有约数/换算才给容差——普通整数（30、100、1000）与
+// 普通小数（6.2）必须精确，100->102、1000->1010、6.2->6.3 一律
+// 不算对上。旧 approxEq 对一切数字给 2%/0.5 容差，把这类事实
+// 错误放行了。
+function numbersMatch(a, b) {
+  for (const va of a.values) for (const vb of b.values)
+    if (Math.abs(va - vb) <= Math.max(Math.abs(va), Math.abs(vb), 1) * 1e-9) return true;
+  if (!a.approx && !b.approx && !a.converted && !b.converted) return false;
+  return a.values.some(va => b.values.some(vb => approxEq(va, vb)));
+}
+// 多重集匹配（最大二分匹配）：每个源数字至多对一个译文数字、
+// 反之亦然。旧实现用 some() 集合式判定，30,30 -> 30,300 时两个
+// 30 都「对上」同一个 30、300 虽是 extra 却因 unmatched 为空被
+// 放行；多重集下必剩一个 30 对不上 + 一个 300 多出，拦截。
+// 贪心会误配（约数容差抢占精确位），故用增广路求最大匹配。
+function matchNumbers(sn, zn) {
+  const matchZ = new Array(zn.length).fill(-1); // zn[j] 对上的 sn 下标
+  const tryAssign = (i, seen) => {
+    for (let j = 0; j < zn.length; j++) {
+      if (seen[j] || !numbersMatch(sn[i], zn[j])) continue;
+      seen[j] = true;
+      if (matchZ[j] === -1 || tryAssign(matchZ[j], seen)) {
+        matchZ[j] = i;
+        return true;
+      }
+    }
+    return false;
+  };
+  const matchedS = new Set();
+  for (let i = 0; i < sn.length; i++)
+    if (tryAssign(i, new Array(zn.length).fill(false))) matchedS.add(i);
+  const matchedZ = new Set(matchZ.flatMap((i, j) => (i === -1 ? [] : [j])));
+  return {
+    unmatched: sn.filter((_, i) => !matchedS.has(i)).map(t => t.value),
+    extra: zn.filter((_, j) => !matchedZ.has(j)).map(t => t.value),
+  };
+}
 export function qualityDetail(src, zh) {
   const fail = [];
-  if (!zh || zh.length < 2) return { ok: false, fail: ['empty'], unmatched: [] };
+  if (!zh || zh.length < 2) return { ok: false, fail: ['empty'], unmatched: [], extra: [] };
   const cjk = (zh.match(/[\u4e00-\u9fff]/g) || []).length;
   // 中文占比：分母剔除数字与标点，专名多的财经标题不再被误拦；
   // 但整句英文未译（拉丁词 >=4 且中文极少）仍拦。
   const latinWords = (zh.match(/[A-Za-z]{2,}/g) || []).length;
   if (cjk < 2 || (latinWords >= 4 && cjk < zh.length * 0.2)) fail.push('cjk-ratio');
   if (/(.)\1{4,}/.test(zh)) fail.push('repeat');
-  const sn = numberValues(src, 'en'), zn = numberValues(zh, 'zh');
-  const unmatched = sn.filter(n => !zn.some(z => approxEq(n, z)));
-  // 数字门放宽：0~1 处对不上放行（单位换算/约数/年代写法差异），
-  // >=2 处且占源数字一半以上才判误译。
-  if (unmatched.length >= 2 && unmatched.length * 2 >= sn.length) fail.push('numbers');
+  const sn = numberTokens(src, 'en'), zn = numberTokens(zh, 'zh');
+  const { unmatched, extra } = matchNumbers(sn, zn);
+  // 数字门：源数字对不上、且译文多出一个源里没有的数字 = 数字被
+  // 译错/臆造（30 dead -> 300人死亡），哪怕只有一处也拦——这是
+  // 新闻事实错误，不是单位换算。仅「对不上但没多出异数」（年代
+  // 写法、约数、漏译数字）维持放宽：>=2 处且占源数字一半以上才拦。
+  if ((unmatched.length && extra.length) ||
+      (unmatched.length >= 3 && unmatched.length * 2 >= sn.length) ||
+      (unmatched.length >= 2 && unmatched.length === sn.length)) fail.push('numbers');
   if (zh.length > src.length * 2.6 + 30) fail.push('length');
-  return { ok: fail.length === 0, fail, unmatched };
+  return { ok: fail.length === 0, fail, unmatched, extra };
 }
 export function qualityOk(src, zh) {
   return qualityDetail(src, zh).ok;
@@ -139,7 +258,7 @@ export function pruneCache(cache, { maxAgeMs = 14 * 24 * 3600 * 1000, maxEntries
 
 const TRAD_SOURCES = new Set(['s11', 's42', 's43', 's44', 's45']); // 台港繁体源
 
-async function geminiBatch(texts, { apiKey, model, fetchImpl, mode = 'en' }) {
+async function geminiBatch(texts, { apiKey, model, fetchImpl, mode = 'en', timeoutMs = 60000 }) {
   const rules = mode === 'hans'
     ? '把 JSON 数组中每条繁体中文逐字转换为简体中文，只换字形不改措辞、不用大陆化用词替换台港用语，不增删任何内容。'
     : mode === 'body'
@@ -165,10 +284,14 @@ async function geminiBatch(texts, { apiKey, model, fetchImpl, mode = 'en' }) {
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: { temperature: 0.2, responseMimeType: 'application/json' },
       }),
-      signal: AbortSignal.timeout(60000),
+      signal: AbortSignal.timeout(Math.max(1000, Math.min(60000, timeoutMs))),
     },
   );
-  const data = await res.json().catch(() => null);
+  const rawText = res.text ? await res.text().catch(() => '')
+    : JSON.stringify(await res.json().catch(() => null));
+  if (rawText.length > 2 * 1024 * 1024) throw new Error('response too large');
+  let data = null;
+  try { data = JSON.parse(rawText); } catch { /* 下方按 HTTP 状态/形状报错 */ }
   if (!res.ok) throw new Error(`HTTP ${res.status} ${(data?.error?.message || '').slice(0, 160)}`);
   const raw = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
   const arr = JSON.parse(raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
@@ -199,17 +322,18 @@ export function runLocal(texts, { pythonBin, scriptPath, timeoutMs = 240000 } = 
   });
 }
 
-export function createTranslator({ env = {}, cache = {}, fetchImpl = fetch, runLocalImpl = null } = {}) {
+export function createTranslator({ env = {}, cache = {}, fetchImpl = fetch, runLocalImpl = null, budget = null } = {}) {
   const apiKey = env.GEMINI_API_KEY || '';
   const model = env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
   const pythonBin = env.PYTHON_BIN || 'python3';
   const scriptPath = env.TRANSLATE_SCRIPT || join(HERE, 'translate.py');
-  const local = runLocalImpl || (texts => runLocal(texts, { pythonBin, scriptPath }));
+  const local = runLocalImpl || ((texts, timeoutMs) => runLocal(texts, { pythonBin, scriptPath, timeoutMs }));
+  const runBudget = budget || createTranslateBudget(env);
 
   return async function translateItems(items) {
     const stats = { needed: 0, cache_hits: 0, translated: 0, failed: 0, chars: 0, engine: 'none', g_requests: 0, g_errors: 0, hans: 0, model };
     const engines = new Set();
-    let reqLeft = apiKey ? Infinity : 0; // 无硬上限：靠缓存+批量自然用量，失败回落不重试
+    // 配额/截止硬顶见 createTranslateBudget；超限批次进 failed 走离线回落。
 
     // ---- 英文 -> 简体 ----
     const todo = items.filter(i => i.lang === 'en' && !i.title_zh);
@@ -226,13 +350,19 @@ export function createTranslator({ env = {}, cache = {}, fetchImpl = fetch, runL
     }
     let rest = pending;
     if (apiKey && pending.length) {
-      const queue = pending.slice(0, reqLeft * BATCH);
-      const failed = pending.slice(queue.length);
+      const queue = pending;
+      const failed = [];
       for (let i = 0; i < queue.length; i += BATCH) {
         const batch = queue.slice(i, i + BATCH);
-        stats.g_requests++; reqLeft--;
+        if (!runBudget.tryUse()) {
+          stats[runBudget.exhaustedReason() === 'deadline' ? 'deadline_hit' : 'quota_exhausted'] = true;
+          failed.push(...queue.slice(i));
+          break;
+        }
+        stats.g_requests++;
         try {
-          const out = await geminiBatch(batch.map(e => e.source), { apiKey, model, fetchImpl });
+          const out = await geminiBatch(batch.map(e => e.source),
+            { apiKey, model, fetchImpl, timeoutMs: runBudget.remainingMs() });
           batch.forEach((e, j) => {
             cache[e.keyG] = { zh: out[j], ts: Date.now(), engine: 'g' };
             apply(e.item, out[j], !!e.summary);
@@ -252,10 +382,15 @@ export function createTranslator({ env = {}, cache = {}, fetchImpl = fetch, runL
     }
     for (let i = 0; i < localTodo.length; i += BATCH) {
       const chunk = localTodo.slice(i, i + BATCH);
+      if (runBudget.remainingMs() <= 0) {
+        stats.deadline_hit = true;
+        stats.failed += localTodo.length - i;
+        break;
+      }
       try {
         const flat = [];
         for (const e of chunk) { flat.push(e.item.title); if (e.summary) flat.push(e.summary); }
-        const out = await local(flat);
+        const out = await local(flat, Math.min(240000, runBudget.remainingMs()));
         let k = 0;
         for (const e of chunk) {
           const zh = e.summary ? out[k++] + SEP + out[k++] : out[k++];
@@ -270,7 +405,9 @@ export function createTranslator({ env = {}, cache = {}, fetchImpl = fetch, runL
     }
 
     // ---- 台港繁体 -> 简体（保留原文 title/summary，另产 *_zh_hans）----
-    if (apiKey) {
+    // 无 key/超配额时仍吃缓存；未译条目顺延下轮（离线模型是英->中，
+    // 不能做繁->简，硬套只会产出错字；前端此时显示繁体原文）。
+    {
       const hansTodo = items.filter(i => i.lang === 'zh' && TRAD_SOURCES.has(i.source) && !i.title_zh_hans);
       const hansPending = [];
       for (const item of hansTodo) {
@@ -281,12 +418,19 @@ export function createTranslator({ env = {}, cache = {}, fetchImpl = fetch, runL
         if (hit?.zh) { applyHans(item, hit.zh, !!summary); stats.hans++; }
         else hansPending.push(entry);
       }
-      const queue = hansPending.slice(0, reqLeft * BATCH);
+      const queue = apiKey ? hansPending : [];
+      stats.hans_deferred = hansPending.length - queue.length;
       for (let i = 0; i < queue.length; i += BATCH) {
         const batch = queue.slice(i, i + BATCH);
-        stats.g_requests++; reqLeft--;
+        if (!runBudget.tryUse()) {
+          stats[runBudget.exhaustedReason() === 'deadline' ? 'deadline_hit' : 'quota_exhausted'] = true;
+          stats.hans_deferred += queue.length - i;
+          break;
+        }
+        stats.g_requests++;
         try {
-          const out = await geminiBatch(batch.map(e => e.source), { apiKey, model, fetchImpl, mode: 'hans' });
+          const out = await geminiBatch(batch.map(e => e.source),
+            { apiKey, model, fetchImpl, mode: 'hans', timeoutMs: runBudget.remainingMs() });
           batch.forEach((e, j) => {
             if (out[j] && out[j].length >= e.source.length * 0.5) {
               cache[e.keyH] = { zh: out[j], ts: Date.now(), engine: 'h' };
@@ -295,9 +439,11 @@ export function createTranslator({ env = {}, cache = {}, fetchImpl = fetch, runL
             }
           });
           engines.add('g');
-        } catch (e) { stats.g_errors++; if (!stats.g_error) stats.g_error = String(e.message || e).slice(0, 200); if (stats.g_errors >= 3) break; }
+        } catch (e) { stats.g_errors++; stats.hans_deferred += batch.length; if (!stats.g_error) stats.g_error = String(e.message || e).slice(0, 200); if (stats.g_errors >= 3) { stats.hans_deferred += queue.length - i - batch.length; break; } }
       }
     }
+    stats.quota_used = runBudget.used;
+    stats.quota_max = runBudget.maxRequests;
 
     stats.engine = engines.size > 1 ? 'mixed' : (engines.values().next().value || (stats.cache_hits ? 'cache' : 'none'));
     pruneCache(cache);
@@ -310,12 +456,13 @@ export function createTranslator({ env = {}, cache = {}, fetchImpl = fetch, runL
 // 按字符预算打包请求（单请求 ≤10000 字符、≤40 段），英文节选约
 // 5.8 万字符/日 ≈ 6 请求/日。返回与输入等长的数组，失败段为 null
 // （调用方保留原文、后续轮次重试），不抛错阻塞主采集。
-export function createTextTranslator({ env = {}, cache = {}, fetchImpl = fetch, runLocalImpl = null } = {}) {
+export function createTextTranslator({ env = {}, cache = {}, fetchImpl = fetch, runLocalImpl = null, budget = null } = {}) {
   const apiKey = env.GEMINI_API_KEY || '';
   const model = env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
   const pythonBin = env.PYTHON_BIN || 'python3';
   const scriptPath = env.TRANSLATE_SCRIPT || join(HERE, 'translate.py');
-  const local = runLocalImpl || (texts => runLocal(texts, { pythonBin, scriptPath }));
+  const local = runLocalImpl || ((texts, timeoutMs) => runLocal(texts, { pythonBin, scriptPath, timeoutMs }));
+  const runBudget = budget || createTranslateBudget(env);
 
   return async function translateTexts(texts) {
     const stats = { needed: texts.length, cache_hits: 0, translated: 0, failed: 0, chars: 0, engine: 'none', g_requests: 0, g_errors: 0, model };
@@ -353,33 +500,40 @@ export function createTextTranslator({ env = {}, cache = {}, fetchImpl = fetch, 
     };
     for (const b of batches) {
       let rest = b;
-      if (apiKey && stats.g_errors < 3) {
+      const budgetOk = apiKey && stats.g_errors < 3 ? runBudget.tryUse() : false;
+      if (budgetOk) {
         stats.g_requests++;
         try {
-          const zh = await geminiBatch(b.map(e => e.text), { apiKey, model, fetchImpl, mode: 'body' });
+          const zh = await geminiBatch(b.map(e => e.text),
+            { apiKey, model, fetchImpl, mode: 'body', timeoutMs: runBudget.remainingMs() });
           rest = b.filter((e, j) => !accept(e, zh[j], 'c'));
         } catch (e) {
           stats.g_errors++;
           if (!stats.g_error) stats.g_error = String(e.message || e).slice(0, 200);
         }
       }
+      if (apiKey && !budgetOk && stats.g_errors < 3)
+        stats[runBudget.exhaustedReason() === 'deadline' ? 'deadline_hit' : 'quota_exhausted'] = true;
       if (rest.length) {
-        // 回落：先离线缓存，再离线模型
+        // 回落：先离线缓存，再离线模型（截止后只吃缓存、不再起模型）
         const localTodo = [];
         for (const e of rest) {
           const hit = cache[e.key];
           if (hit?.zh) { out[e.idx] = hit.zh; stats.cache_hits++; }
           else localTodo.push(e);
         }
-        if (localTodo.length) {
+        if (localTodo.length && runBudget.remainingMs() > 0) {
           try {
-            const zh = await local(localTodo.map(e => e.text));
+            const zh = await local(localTodo.map(e => e.text),
+              Math.min(240000, runBudget.remainingMs()));
             localTodo.forEach((e, j) => accept(e, zh[j], 'ca'));
           } catch { /* 段落保持 null，调用方重试 */ }
         }
       }
     }
     stats.failed = out.filter(x => x === null).length;
+    stats.quota_used = runBudget.used;
+    stats.quota_max = runBudget.maxRequests;
     stats.engine = engines.size > 1 ? 'mixed' : (engines.values().next().value || (stats.cache_hits ? 'cache' : 'none'));
     pruneCache(cache);
     return { texts: out, stats };
