@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runSync, dayKeyBj, shiftDay, mergeDay, keepDates, buildIndex } from './core.mjs';
 import { createTranslator } from './translate.mjs';
+import { emptyHistory, recordDay, pruneHistory, queryHistory } from './history.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -32,7 +33,15 @@ const state = await readJson(join(dataDir, 'state.json'), { sources: {} });
 const cache = await readJson(join(dataDir, 'cache.json'), {});
 
 const translateItems = noTranslate ? null : createTranslator({ env: process.env, cache });
-const { feed } = await runSync({ sources: config.sources, state, translateItems });
+// points 原型未接：默认关。聚类供数（事件级输入）就绪前不得开启；
+// 双重开关防误开——仅设 POINTS_TOP_N 不生效，还须显式 POINTS_PROTOTYPE=1
+// 确认这是原型挑句版（标题/摘要逐字短句，非自有表述，见 points.mjs）。
+let pointsTopN = Math.max(0, parseInt(process.env.POINTS_TOP_N || '0', 10) || 0);
+if (pointsTopN > 0 && process.env.POINTS_PROTOTYPE !== '1') {
+  console.error('POINTS_TOP_N ignored: points prototype not connected (set POINTS_PROTOTYPE=1 only for local prototype runs)');
+  pointsTopN = 0;
+}
+const { feed } = await runSync({ sources: config.sources, state, translateItems, pointsTopN });
 
 const now = Date.now();
 const today = dayKeyBj(now);
@@ -79,6 +88,31 @@ for (const f of files) {
 for (const [id, day] of Object.entries(state.seen)) if (!keep.has(day)) delete state.seen[id];
 
 await writeJsonAtomic(join(archiveDir, 'index.json'), buildIndex(state.archive_meta, retention, now));
+// 热榜归档（原型，未接）：默认关。事件必须来自聚类供数，不得以时效
+// 排序的单条新闻冒充事件。开启方式：HISTORY=1 且 HISTORY_EVENTS_PATH
+// 指向聚类供数文件（JSON 数组或 {events:[...]}，每项含稳定 key、title、
+// media_count、item_count、coverage）；缺供数文件时跳过并告警，
+// 不生成 history.json/hot.json。聚类供数就绪前生产环境不得设置这两项。
+if (process.env.HISTORY === '1') {
+  const eventsPath = process.env.HISTORY_EVENTS_PATH || '';
+  const supplied = eventsPath ? await readJson(resolve(eventsPath), null) : null;
+  const events = Array.isArray(supplied) ? supplied : supplied?.events;
+  if (!Array.isArray(events) || !events.length || events.some(e => !e?.key)) {
+    console.error('HISTORY ignored: no cluster events supplied via HISTORY_EVENTS_PATH (hot list prototype not connected)');
+  } else {
+  const histPath = join(dataDir, 'history.json');
+  const history = await readJson(histPath, emptyHistory());
+  recordDay(history, events, now);
+  pruneHistory(history, retention, now);
+  await writeJsonAtomic(histPath, history);
+  await writeJsonAtomic(join(dataDir, 'hot.json'), {
+    version: 1, generated_at: new Date(now).toISOString(),
+    today: queryHistory(history, 'today', now),
+    yesterday: queryHistory(history, 'yesterday', now),
+    week: queryHistory(history, 'week', now),
+  });
+  }
+}
 await writeJsonAtomic(join(dataDir, 'feed.json'), feed);
 await writeJsonAtomic(join(dataDir, 'state.json'), state);
 await writeJsonAtomic(join(dataDir, 'cache.json'), cache);

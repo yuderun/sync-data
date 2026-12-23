@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { hash64, truncate } from './core.mjs';
 
 const SEP = ' ||| ';
-const SUMMARY_MAX = 200;
+export const SUMMARY_MAX = 600; // L1：翻译输入摘要 200->600，与采集截断对齐
 const BATCH = 20;
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -28,16 +28,81 @@ export function cleanZh(zh){
      .replace(/[，、；：]+$/,'').trim();                    // 去尾随残缺标点
   return t;
 }
-function numbersOf(s){ return (String(s).match(/\d[\d,.]*/g)||[]).map(x=>x.replace(/,/g,'')); }
-export function qualityOk(src, zh){
-  if(!zh || zh.length<2) return false;
-  const cjk=(zh.match(/[\u4e00-\u9fff]/g)||[]).length;
-  if(cjk < zh.length*0.35) return false;                    // 中文占比过低=没译好
-  if(/(.)\1{4,}/.test(zh)) return false;                   // 重复字符
-  const sn=numbersOf(src), zn=numbersOf(zh);
-  for(const n of sn) if(!zn.includes(n)) return false;      // 数字丢失/改动
-  if(zh.length > src.length*2.2+20) return false;           // 长度异常膨胀
-  return true;
+// 数字等价判定：金额/数量在英译中时单位必变（$25M->2500万美元、£80K->8万英镑、
+// 10,000->1万、80 percent->80%、1940s->20世纪40年代），旧门要求数字字面全等，
+// 把这类标题整批误拦。新门先把两侧数字归一为数值（含单位倍率与中文数字），
+// 等价即过；仍对不上的，只拦「多处对不上」的真误译，单处对不上放行但记录。
+const EN_UNIT = [
+  [/^\s*(trillion|tn)\b/i, 1e12], [/^\s*(billion|bn)\b/i, 1e9],
+  [/^\s*(million|m)\b/i, 1e6], [/^\s*(thousand|k)\b/i, 1e3],
+  [/^\s*(percent|%)\b/i, 1], [/^\s*%/i, 1],
+];
+const ZH_UNIT = [
+  [/^\s*万亿/, 1e12], [/^\s*亿/, 1e8], [/^\s*千万/, 1e7], [/^\s*百万/, 1e6],
+  [/^\s*万/, 1e4], [/^\s*千/, 1e3], [/^\s*百/, 1e2], [/^\s*[%％]/, 1],
+];
+const ZH_DIGIT = { '零':0,'一':1,'二':2,'两':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9 };
+function zhNumeralValues(s) {
+  const out = [];
+  // 十/百/千/万/亿 组合的中文数字（如 二十五万、三亿、十万）
+  for (const m of String(s).matchAll(/[零一二两三四五六七八九十百千万亿]+/g)) {
+    const t = m[0];
+    if (!/[十百千万亿]/.test(t) && t.length === 1) { out.push(ZH_DIGIT[t]); continue; }
+    let total = 0, section = 0, num = null, ok = true;
+    for (const ch of t) {
+      if (ch in ZH_DIGIT) num = ZH_DIGIT[ch];
+      else if (ch === '十') { section += (num ?? 1) * 10; num = null; }
+      else if (ch === '百') { section += (num ?? 1) * 100; num = null; }
+      else if (ch === '千') { section += (num ?? 1) * 1000; num = null; }
+      else if (ch === '万') { total += (section + (num ?? 0)) * 1e4; section = 0; num = null; }
+      else if (ch === '亿') { total += (section + (num ?? 0)) * 1e8; section = 0; num = null; }
+      else ok = false;
+    }
+    if (ok) out.push(total + section + (num ?? 0));
+  }
+  return out;
+}
+export function numberValues(s, lang) {
+  const str = String(s || '');
+  const out = [];
+  const re = /\d[\d,]*(?:\.\d+)?/g;
+  let m;
+  while ((m = re.exec(str))) {
+    let v = parseFloat(m[0].replace(/,/g, ''));
+    const rest = str.slice(re.lastIndex, re.lastIndex + 12);
+    const units = lang === 'zh' ? ZH_UNIT : EN_UNIT;
+    for (const [ure, mult] of units) if (ure.test(rest)) { v *= mult; break; }
+    // 年代：1940s 与「40年代 / 1940年代」等价，额外登记年代尾数
+    if (/^s\b/.test(rest) && v >= 1000 && v <= 2999) out.push(v % 100);
+    out.push(v);
+  }
+  if (lang === 'zh') out.push(...zhNumeralValues(str));
+  return out;
+}
+function approxEq(a, b) {
+  if (a === b) return true;
+  const d = Math.abs(a - b), base = Math.max(Math.abs(a), Math.abs(b), 1);
+  return d / base <= 0.02 || d <= 0.5; // 容忍四舍五入（如 1.94 million -> 约194万）
+}
+export function qualityDetail(src, zh) {
+  const fail = [];
+  if (!zh || zh.length < 2) return { ok: false, fail: ['empty'], unmatched: [] };
+  const cjk = (zh.match(/[\u4e00-\u9fff]/g) || []).length;
+  // 中文占比：分母剔除数字与标点，专名多的财经标题不再被误拦；
+  // 但整句英文未译（拉丁词 >=4 且中文极少）仍拦。
+  const latinWords = (zh.match(/[A-Za-z]{2,}/g) || []).length;
+  if (cjk < 2 || (latinWords >= 4 && cjk < zh.length * 0.2)) fail.push('cjk-ratio');
+  if (/(.)\1{4,}/.test(zh)) fail.push('repeat');
+  const sn = numberValues(src, 'en'), zn = numberValues(zh, 'zh');
+  const unmatched = sn.filter(n => !zn.some(z => approxEq(n, z)));
+  // 数字门放宽：0~1 处对不上放行（单位换算/约数/年代写法差异），
+  // >=2 处且占源数字一半以上才判误译。
+  if (unmatched.length >= 2 && unmatched.length * 2 >= sn.length) fail.push('numbers');
+  if (zh.length > src.length * 2.6 + 30) fail.push('length');
+  return { ok: fail.length === 0, fail, unmatched };
+}
+export function qualityOk(src, zh) {
+  return qualityDetail(src, zh).ok;
 }
 
 function apply(item, zh, hadSummary) {

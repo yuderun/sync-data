@@ -11,7 +11,10 @@
    "limit": 30,
    "weight": 9,
    "timeout_ms": 8000,
-   "enabled": true
+   "enabled": true,
+   "country": "GB",
+   "country_name": "英国",
+   "region": "overseas"
   },
   {
    "id": "s03",
@@ -23,7 +26,10 @@
    "limit": 30,
    "weight": 8,
    "timeout_ms": 8000,
-   "enabled": true
+   "enabled": true,
+   "country": "QA",
+   "country_name": "卡塔尔",
+   "region": "overseas"
   },
   {
    "id": "s04",
@@ -35,7 +41,10 @@
    "limit": 30,
    "weight": 8,
    "timeout_ms": 8000,
-   "enabled": true
+   "enabled": true,
+   "country": "DE",
+   "country_name": "德国",
+   "region": "overseas"
   },
   {
    "id": "s05",
@@ -47,7 +56,10 @@
    "limit": 30,
    "weight": 8,
    "timeout_ms": 8000,
-   "enabled": true
+   "enabled": true,
+   "country": "HK",
+   "country_name": "香港",
+   "region": "hktw"
   },
   {
    "id": "s06",
@@ -59,7 +71,10 @@
    "limit": 30,
    "weight": 8,
    "timeout_ms": 8000,
-   "enabled": true
+   "enabled": true,
+   "country": "SG",
+   "country_name": "新加坡",
+   "region": "overseas"
   },
   {
    "id": "s07",
@@ -71,7 +86,10 @@
    "limit": 30,
    "weight": 7,
    "timeout_ms": 8000,
-   "enabled": true
+   "enabled": true,
+   "country": "US",
+   "country_name": "美国",
+   "region": "overseas"
   },
   {
    "id": "s08",
@@ -83,7 +101,10 @@
    "limit": 30,
    "weight": 9,
    "timeout_ms": 8000,
-   "enabled": true
+   "enabled": true,
+   "country": "DE",
+   "country_name": "德国",
+   "region": "overseas"
   },
   {
    "id": "s09",
@@ -95,7 +116,10 @@
    "limit": 30,
    "weight": 8,
    "timeout_ms": 8000,
-   "enabled": true
+   "enabled": true,
+   "country": "GB",
+   "country_name": "英国",
+   "region": "overseas"
   },
   {
    "id": "s10",
@@ -107,7 +131,10 @@
    "limit": 30,
    "weight": 7,
    "timeout_ms": 8000,
-   "enabled": true
+   "enabled": true,
+   "country": "KR",
+   "country_name": "韩国",
+   "region": "overseas"
   },
   {
    "id": "s11",
@@ -119,7 +146,10 @@
    "limit": 20,
    "weight": 7,
    "timeout_ms": 8000,
-   "enabled": true
+   "enabled": true,
+   "country": "HK",
+   "country_name": "香港",
+   "region": "hktw"
   },
   {
    "id": "s13",
@@ -132,7 +162,10 @@
    "limit": 30,
    "weight": 8,
    "timeout_ms": 15000,
-   "enabled": true
+   "enabled": true,
+   "country": "US",
+   "country_name": "美国",
+   "region": "overseas"
   },
   {
    "id": "s14",
@@ -145,7 +178,10 @@
    "limit": 30,
    "weight": 8,
    "timeout_ms": 8000,
-   "enabled": true
+   "enabled": true,
+   "country": "US",
+   "country_name": "美国",
+   "region": "overseas"
   },
   {
    "id": "s15",
@@ -158,7 +194,10 @@
    "limit": 30,
    "weight": 7,
    "timeout_ms": 8000,
-   "enabled": true
+   "enabled": true,
+   "country": "AU",
+   "country_name": "澳大利亚",
+   "region": "overseas"
   },
   {
    "id": "s16",
@@ -171,7 +210,10 @@
    "limit": 30,
    "weight": 8,
    "timeout_ms": 8000,
-   "enabled": true
+   "enabled": true,
+   "country": "US",
+   "country_name": "美国",
+   "region": "overseas"
   },
   {
    "id": "s17",
@@ -185,7 +227,10 @@
    "weight": 7,
    "timeout_ms": 8000,
    "enabled": true,
-   "exclude_title": "the download|newsletter"
+   "exclude_title": "the download|newsletter",
+   "country": "US",
+   "country_name": "美国",
+   "region": "overseas"
   },
   {
    "id": "s18",
@@ -199,7 +244,10 @@
    "weight": 7,
    "timeout_ms": 8000,
    "enabled": true,
-   "exclude_title": "\\b(deals?|sale|discount|% off)\\b"
+   "exclude_title": "\\b(deals?|sale|discount|% off)\\b",
+   "country": "US",
+   "country_name": "美国",
+   "region": "overseas"
   },
   {
    "id": "s19",
@@ -212,7 +260,10 @@
    "limit": 30,
    "weight": 7,
    "timeout_ms": 8000,
-   "enabled": true
+   "enabled": true,
+   "country": "US",
+   "country_name": "美国",
+   "region": "overseas"
   },
   {
    "id": "s20",
@@ -225,7 +276,10 @@
    "limit": 30,
    "weight": 8,
    "timeout_ms": 8000,
-   "enabled": true
+   "enabled": true,
+   "country": "GB",
+   "country_name": "英国",
+   "region": "overseas"
   },
   {
    "id": "s23",
@@ -238,7 +292,10 @@
    "limit": 20,
    "weight": 7,
    "timeout_ms": 8000,
-   "enabled": true
+   "enabled": true,
+   "country": "US",
+   "country_name": "美国",
+   "region": "overseas"
   },
   {
    "id": "s26",
@@ -252,7 +309,10 @@
    "weight": 7,
    "timeout_ms": 10000,
    "enabled": true,
-   "exclude_title": "\\[Sponsored\\]"
+   "exclude_title": "\\[Sponsored\\]",
+   "country": "US",
+   "country_name": "美国",
+   "region": "overseas"
   },
   {
    "id": "s27",
@@ -265,7 +325,10 @@
    "limit": 15,
    "weight": 7,
    "timeout_ms": 10000,
-   "enabled": true
+   "enabled": true,
+   "country": "US",
+   "country_name": "美国",
+   "region": "overseas"
   },
   {
    "id": "s28",
@@ -278,7 +341,10 @@
    "limit": 15,
    "weight": 6,
    "timeout_ms": 10000,
-   "enabled": true
+   "enabled": true,
+   "country": "US",
+   "country_name": "美国",
+   "region": "overseas"
   },
   {
    "id": "s29",
@@ -291,7 +357,10 @@
    "limit": 25,
    "weight": 7,
    "timeout_ms": 10000,
-   "enabled": true
+   "enabled": true,
+   "country": "JP",
+   "country_name": "日本",
+   "region": "overseas"
   },
   {
    "id": "s31",
@@ -304,7 +373,10 @@
    "limit": 25,
    "weight": 7,
    "timeout_ms": 10000,
-   "enabled": true
+   "enabled": true,
+   "country": "GB",
+   "country_name": "英国",
+   "region": "overseas"
   },
   {
    "id": "s32",
@@ -317,7 +389,10 @@
    "limit": 20,
    "weight": 7,
    "timeout_ms": 10000,
-   "enabled": true
+   "enabled": true,
+   "country": "GB",
+   "country_name": "英国",
+   "region": "overseas"
   },
   {
    "id": "s33",
@@ -330,7 +405,10 @@
    "limit": 25,
    "weight": 8,
    "timeout_ms": 10000,
-   "enabled": true
+   "enabled": true,
+   "country": "US",
+   "country_name": "美国",
+   "region": "overseas"
   },
   {
    "id": "s34",
@@ -343,7 +421,10 @@
    "limit": 20,
    "weight": 7,
    "timeout_ms": 10000,
-   "enabled": true
+   "enabled": true,
+   "country": "US",
+   "country_name": "美国",
+   "region": "overseas"
   },
   {
    "id": "s35",
@@ -356,7 +437,10 @@
    "limit": 20,
    "weight": 7,
    "timeout_ms": 10000,
-   "enabled": true
+   "enabled": true,
+   "country": "US",
+   "country_name": "美国",
+   "region": "overseas"
   },
   {
    "id": "s36",
@@ -369,7 +453,10 @@
    "limit": 15,
    "weight": 7,
    "timeout_ms": 10000,
-   "enabled": true
+   "enabled": true,
+   "country": "US",
+   "country_name": "美国",
+   "region": "overseas"
   },
   {
    "id": "s37",
@@ -382,7 +469,10 @@
    "limit": 20,
    "weight": 7,
    "timeout_ms": 10000,
-   "enabled": true
+   "enabled": true,
+   "country": "US",
+   "country_name": "美国",
+   "region": "overseas"
   },
   {
    "id": "s38",
@@ -395,7 +485,10 @@
    "limit": 15,
    "weight": 6,
    "timeout_ms": 10000,
-   "enabled": true
+   "enabled": true,
+   "country": "US",
+   "country_name": "美国",
+   "region": "overseas"
   },
   {
    "id": "s39",
@@ -408,7 +501,10 @@
    "limit": 20,
    "weight": 7,
    "timeout_ms": 10000,
-   "enabled": true
+   "enabled": true,
+   "country": null,
+   "country_name": null,
+   "region": "overseas"
   },
   {
    "id": "s41",
@@ -422,7 +518,10 @@
    "weight": 7,
    "timeout_ms": 10000,
    "enabled": true,
-   "exclude_title": "Author Correction"
+   "exclude_title": "Author Correction",
+   "country": "GB",
+   "country_name": "英国",
+   "region": "overseas"
   },
   {
    "id": "s42",
@@ -435,7 +534,10 @@
    "limit": 30,
    "weight": 7,
    "timeout_ms": 10000,
-   "enabled": true
+   "enabled": true,
+   "country": "TW",
+   "country_name": "台湾",
+   "region": "hktw"
   },
   {
    "id": "s43",
@@ -448,7 +550,10 @@
    "limit": 25,
    "weight": 6,
    "timeout_ms": 10000,
-   "enabled": true
+   "enabled": true,
+   "country": "TW",
+   "country_name": "台湾",
+   "region": "hktw"
   },
   {
    "id": "s44",
@@ -461,7 +566,10 @@
    "limit": 20,
    "weight": 7,
    "timeout_ms": 10000,
-   "enabled": true
+   "enabled": true,
+   "country": "HK",
+   "country_name": "香港",
+   "region": "hktw"
   },
   {
    "id": "s45",
@@ -474,7 +582,78 @@
    "limit": 20,
    "weight": 7,
    "timeout_ms": 10000,
-   "enabled": true
+   "enabled": true,
+   "country": "HK",
+   "country_name": "香港",
+   "region": "hktw"
+  },
+  {
+   "id": "s46",
+   "name": "BBC Entertainment & Arts",
+   "media": "BBC文化",
+   "lang": "en",
+   "kind": "rss",
+   "cat": "culture",
+   "url": "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml",
+   "limit": 20,
+   "weight": 7,
+   "timeout_ms": 8000,
+   "enabled": false,
+   "daily_cap": 10,
+   "country": "GB",
+   "country_name": "英国",
+   "region": "overseas"
+  },
+  {
+   "id": "s47",
+   "name": "Guardian Culture",
+   "media": "卫报文化",
+   "lang": "en",
+   "kind": "rss",
+   "cat": "culture",
+   "url": "https://www.theguardian.com/uk/culture/rss",
+   "limit": 20,
+   "weight": 7,
+   "timeout_ms": 10000,
+   "enabled": false,
+   "daily_cap": 10,
+   "country": "GB",
+   "country_name": "英国",
+   "region": "overseas"
+  },
+  {
+   "id": "s48",
+   "name": "CNA Culture",
+   "media": "中央社文化",
+   "lang": "zh",
+   "kind": "rss",
+   "cat": "culture",
+   "url": "https://feeds.feedburner.com/rsscna/culture",
+   "limit": 20,
+   "weight": 6,
+   "timeout_ms": 10000,
+   "enabled": false,
+   "daily_cap": 10,
+   "country": "TW",
+   "country_name": "台湾",
+   "region": "hktw"
+  },
+  {
+   "id": "s49",
+   "name": "China News Culture",
+   "media": "中新网文化",
+   "lang": "zh",
+   "kind": "rss",
+   "cat": "culture",
+   "url": "https://www.chinanews.com.cn/rss/culture.xml",
+   "limit": 20,
+   "weight": 6,
+   "timeout_ms": 10000,
+   "enabled": false,
+   "daily_cap": 10,
+   "country": "CN",
+   "country_name": "中国",
+   "region": "domestic"
   }
  ]
 }

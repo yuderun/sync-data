@@ -1,8 +1,11 @@
+import { enrichItems, dayKeyBj as dayKeyBjEnrich } from './enrich.mjs';
+import { deterministicPoints, keyNumbers, pointsExcluded } from './points.mjs';
 export const FEED_VERSION = 1;
 export const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
 const WINDOW_MS = 72 * 3600 * 1000;
 const MAX_ITEMS = 800;
-const SUMMARY_MAX = 300;
+export const SUMMARY_MAX = 600; // L1：摘要截断 300->600（只救顶格条目，短描述源不变）
+const RAW_MAX = 6000; // RSS 全文字段原料上限（内部字段，不下发）
 
 export function hash64(str) {
   let h = 0xcbf29ce484222325n;
@@ -236,7 +239,11 @@ export function parseXml(xml, src) {
     const summary = truncate(stripHtml(tagText(block, ['description', 'summary', 'media:description'])), SUMMARY_MAX);
     const ts = parseDate(tagText(block, ['pubDate', 'published', 'dc:date', 'updated', 'date']));
     const image = extractImage(block, url || src.url);
-    items.push(mkItem(src, { title, summary, url, ts, image }));
+    // L2 原料：RSS 自带全文只存内部字段 _raw，下发前剥离、本身不下发；
+    // _raw 只供未来模型版要点作输入，确定性 points 只挑已下发标题/摘要句
+    const rawText = stripHtml(tagText(block, ['content:encoded', 'content']));
+    const raw = rawText && rawText.length > summary.length ? truncate(rawText, RAW_MAX) : '';
+    items.push(mkItem(src, { title, summary, url, ts, image, raw }));
   }
   return items;
 }
@@ -257,12 +264,13 @@ export function parseJsonItems(jsonText, src) {
       url,
       ts: parseDate(d.publishTime),
       image: extractJsonImage(d, row, url || src.url),
+      raw: '',
     }));
   }
   return items;
 }
 
-function mkItem(src, { title, summary, url, ts, image }) {
+function mkItem(src, { title, summary, url, ts, image, raw = '' }) {
   const cleanUrl = normalizeUrl(url);
   return {
     id: hash64(cleanUrl),
@@ -270,6 +278,8 @@ function mkItem(src, { title, summary, url, ts, image }) {
     media: src.media || src.name,
     lang: src.lang || 'en',
     cat: src.cat || null,
+    country: src.country ?? null,
+    region: src.region ?? null,
     title,
     title_zh: src.lang === 'zh' ? title : null,
     summary: summary || '',
@@ -277,6 +287,9 @@ function mkItem(src, { title, summary, url, ts, image }) {
     url: cleanUrl,
     image: cleanImageUrl(image, cleanUrl),
     published_at: ts ? new Date(ts).toISOString() : null,
+    ts: ts || null,
+    date: ts ? dayKeyBjEnrich(ts) : null,
+    _raw: raw || '',
     _ts: ts || 0,
     _weight: src.weight || 0,
   };
@@ -300,7 +313,13 @@ export function finalizeItems(items, now = Date.now()) {
   const sorted = [...items].sort((a, b) => (b._weight - a._weight) || (b._ts - a._ts));
   for (const it of sorted) {
     if (it._ts && (now - it._ts > WINDOW_MS)) continue;
-    if (it._ts > now + 3600 * 1000) it._ts = now, it.published_at = new Date(now).toISOString();
+    // 未来时间钳制：_ts/published_at/ts/date 四者同步钳到 now，保持一致
+    if (it._ts > now + 3600 * 1000) {
+      it._ts = now;
+      it.published_at = new Date(now).toISOString();
+      it.ts = now;
+      it.date = dayKeyBjEnrich(now);
+    }
     const fp = titleFingerprint(it.title);
     const dup = byUrl.get(it.url) || (fp.length >= 12 ? byTitle.get(fp) : null);
     if (dup) { if (!dup.image && it.image) dup.image = it.image; continue; }
@@ -308,7 +327,9 @@ export function finalizeItems(items, now = Date.now()) {
     kept.push(it);
   }
   kept.sort((a, b) => b._ts - a._ts);
-  return kept.slice(0, MAX_ITEMS).map(({ _ts, _weight, ...rest }) => rest);
+  // 剥离内部字段与上一轮残留的 points/key_numbers（本轮是否下发由开关决定，
+  // 开时在 runSync 重新生成，关时不得有存量残留混入下发包）
+  return kept.slice(0, MAX_ITEMS).map(({ _ts, _weight, _raw, points, key_numbers, ...rest }) => rest);
 }
 
 export async function fetchOne(src, fetchImpl = fetch) {
@@ -335,7 +356,7 @@ export async function fetchOne(src, fetchImpl = fetch) {
   } finally { clearTimeout(timer); }
 }
 
-export async function runSync({ sources, state = { sources: {} }, fetchImpl = fetch, translateItems = null, now = Date.now() }) {
+export async function runSync({ sources, state = { sources: {} }, fetchImpl = fetch, translateItems = null, now = Date.now(), pointsTopN = 0 }) {
   state.sources = state.sources || {};
   const enabled = sources.filter(s => s.enabled !== false);
   const results = await Promise.all(enabled.map(async src => {
@@ -350,7 +371,7 @@ export async function runSync({ sources, state = { sources: {} }, fetchImpl = fe
       st.consecutive_failures = 0;
       st.last_success_at = new Date(now).toISOString();
       st.last_error = null;
-      st.last_items = r.items.map(({ _ts, _weight, ...rest }) => rest);
+      st.last_items = r.items.map(({ _ts, _weight, _raw, ...rest }) => rest);
       return { src, ...r };
     }
     st.consecutive_failures = (st.consecutive_failures || 0) + 1;
@@ -358,16 +379,41 @@ export async function runSync({ sources, state = { sources: {} }, fetchImpl = fe
     return { src, ...r, items: revive(st.last_items, src), reused: (st.last_items || []).length > 0 };
   }));
 
-  let items = finalizeItems(results.flatMap(r => r.items), now);
+  const capped = applyDailyCaps(results.flatMap(r => r.items), sources, state, now);
+  let items = finalizeItems(capped, now);
 
   let translateStats = null;
   if (translateItems) {
     try { translateStats = await translateItems(items); }
     catch (e) { translateStats = { error: String(e.message || e).slice(0, 200) }; }
   }
+  // 标注在翻译之后：议题打分/分类依赖译题；字段均为新增，向后兼容
+  enrichItems(items, new Map(sources.map(s => [s.id, s])));
+  // points 原型未接：pointsTopN 默认 0 关闭。无论开关，先剥离全部条目上
+  // 可能残留的 points/key_numbers；开时只给本轮选中的条目重新生成
+  // （确定性版只挑已下发标题/摘要句，_raw 不参与，见 points.mjs）。
+  for (const it of items) { delete it.points; delete it.key_numbers; }
+  if (pointsTopN > 0) {
+    let made = 0;
+    for (const it of items) {
+      if (made >= pointsTopN) break;
+      if (pointsExcluded(it)) continue;
+      const pts = deterministicPoints([it]);
+      if (!pts.length) continue;
+      it.points = pts;
+      it.key_numbers = keyNumbers([it]);
+      made++;
+    }
+  }
   const byId = new Map(items.map(i => [i.id, i]));
   for (const st of Object.values(state.sources)) {
-    st.last_items = (st.last_items || []).map(i => byId.get(i.id) || i);
+    // points/key_numbers 不入 state：state 只存条目本体，下一轮 revive
+    // 不会带回过期要点；关开关后下发包立即无 points 残留。
+    st.last_items = (st.last_items || []).map(i => {
+      const cur = byId.get(i.id) || i;
+      const { points, key_numbers, _raw, ...rest } = cur;
+      return rest;
+    });
   }
 
   const health = results.map(r => {
@@ -376,6 +422,7 @@ export async function runSync({ sources, state = { sources: {} }, fetchImpl = fe
     const freshness = latest ? Math.max(0, Math.round((now - latest) / 60000)) : null;
     return {
       id: r.src.id, name: r.src.name, media: r.src.media || r.src.name, lang: r.src.lang, cat: r.src.cat || null,
+      country: r.src.country ?? null, country_name: r.src.country_name ?? null, region: r.src.region ?? null,
       ok: r.ok,
       status: !r.ok ? 'down' : (freshness != null && freshness > 180 ? 'stale' : 'ok'),
       latency_ms: r.latency_ms,
@@ -403,6 +450,32 @@ function revive(lastItems, src) {
   return (lastItems || []).map(i => ({ ...i, _ts: i.published_at ? Date.parse(i.published_at) : 0, _weight: src.weight || 0 }));
 }
 
+// 单源日上限（通用）：source.daily_cap 为北京时间单日最多新进包条数。
+// state.daily = {date, admitted:{srcId:[itemId...]}}；已进包条目不重复计数，
+// 超额新条目本轮不进包（次日若仍在源内可再进）。无 daily_cap 的源不受限。
+// 计数口径（注明）：按「准入 id」计数，发生在 finalizeItems 的去重/72h
+// 窗口/800 条截断之前——准入后被后续过滤掉的条目也占当日额度；
+// 计日为条目被准入的北京时间日期，非发布日期；state.daily 丢失或
+// state.json 被清时当日计数从零重计（可能当日超额进包，上限为软约束）。
+export function applyDailyCaps(items, sources, state, now = Date.now()) {
+  const caps = new Map(sources.filter(s => s.daily_cap > 0).map(s => [s.id, s.daily_cap]));
+  if (!caps.size) return items;
+  const today = dayKeyBj(now);
+  if (!state.daily || state.daily.date !== today) state.daily = { date: today, admitted: {} };
+  const admitted = state.daily.admitted;
+  const sorted = [...items].sort((a, b) => (b._ts || b.ts || 0) - (a._ts || a.ts || 0));
+  const kept = [];
+  for (const it of sorted) {
+    const cap = caps.get(it.source);
+    if (!cap) { kept.push(it); continue; }
+    const list = admitted[it.source] || (admitted[it.source] = []);
+    if (list.includes(it.id)) { kept.push(it); continue; }
+    if (list.length >= cap) continue;
+    list.push(it.id); kept.push(it);
+  }
+  return kept;
+}
+
 export function dayKeyBj(ts) {
   const d = new Date(ts + 8 * 3600 * 1000);
   return d.toISOString().slice(0, 10);
@@ -412,6 +485,7 @@ export function shiftDay(dayStr, deltaDays) {
   return new Date(t).toISOString().slice(0, 10);
 }
 export function slimItem(it) {
+  const ts = it.ts ?? (it.published_at ? Date.parse(it.published_at) : null);
   return {
     id: it.id,
     source: it.source,
@@ -427,6 +501,14 @@ export function slimItem(it) {
     url: it.url,
     image: it.image ?? null,
     published_at: it.published_at,
+    ts: Number.isFinite(ts) ? ts : null,
+    // 旧条目可能只有 published_at 无 date：由 ts（或 published_at）推导，
+    // 不得把 date 留空与 ts 不一致
+    date: it.date ?? (Number.isFinite(ts) ? dayKeyBj(ts) : null),
+    country: it.country ?? null,
+    region: it.region ?? null,
+    subcat: it.subcat ?? null,
+    china_watch: it.china_watch ?? null,
   };
 }
 export function mergeDay(existing, incoming) {
@@ -441,6 +523,17 @@ export function mergeDay(existing, incoming) {
     if (!prev.summary_zh_hans && it.summary_zh_hans) prev.summary_zh_hans = truncate(it.summary_zh_hans, 120);
     if (!prev.image && it.image) prev.image = it.image;
     else if (prev.image === undefined) prev.image = null;
+    // 存量归档回填新字段：旧条目缺 ts/date/country/region/cat 时从本轮
+    // 条目补齐；subcat/china_watch 为本轮重算标注，直接刷新（null 亦是
+    // 有效结论，覆盖旧值）。未再被 mergeDay 触及的存量条目仍无新字段，
+    // 靠归档保留期（14 天）自然淘汰，见 README。
+    const slim = slimItem(it);
+    for (const k of ['ts', 'date', 'country', 'region', 'cat']) {
+      if (prev[k] == null && slim[k] != null) prev[k] = slim[k];
+    }
+    if (prev.ts != null && prev.date == null) prev.date = dayKeyBj(prev.ts);
+    if ('subcat' in it) prev.subcat = slim.subcat;
+    if ('china_watch' in it) prev.china_watch = slim.china_watch;
   }
   return [...byId.values()].sort((a, b) => (Date.parse(b.published_at) || 0) - (Date.parse(a.published_at) || 0));
 }
