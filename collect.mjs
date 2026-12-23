@@ -3,7 +3,8 @@ import { readFile, writeFile, rename, mkdir, readdir, unlink } from 'node:fs/pro
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runSync, dayKeyBj, shiftDay, mergeDay, keepDates, buildIndex } from './core.mjs';
-import { createTranslator, createTextTranslator } from './translate.mjs';
+import { createTranslator, createTextTranslator, createTranslateBudget } from './translate.mjs';
+import { nextSeq, acquireRunLock } from './run-guard.mjs';
 import { emptyHistory, recordDay, pruneHistory, queryHistory } from './history.mjs';
 import { runContentCache, loadContentCache, buildFeedContentIndex, contentDir, CONTENT_DAILY_LIMIT } from './content-orchestrate.mjs';
 import { stampItemFields } from './item-fields.mjs';
@@ -31,12 +32,28 @@ async function writeJsonAtomic(path, obj) {
   return Buffer.byteLength(text);
 }
 
+await mkdir(dataDir, { recursive: true });
+// 同机并发互斥：已有新鲜锁说明另一轮在跑，本轮直接退出不抢写；
+// 跨 runner 并发靠 workflow concurrency 组（锁文件跨机无效）。
+const releaseLock = await acquireRunLock(dataDir);
+if (!releaseLock) { console.error('another collect run holds the lock; exiting'); process.exit(3); }
+// 锁必须 try/finally 释放：main 内任何异常/提前返回都走 finally，
+// 不靠 30 分钟陈旧接管兜底（异常轮次后下一轮不被残留锁挡住）。
+// process.exit 不执行 finally，故 main 只返回退出码、此处统一退出；
+// main 抛错时 finally 先放锁，异常照常上抛（退出码非 0、堆栈可见）。
+let exitCode;
+try { exitCode = await main(); } finally { await releaseLock(); }
+process.exit(exitCode ?? 0);
+
+async function main() {
 const config = await readJson(sourcesPath, null);
-if (!config?.sources?.length) { console.error('config unavailable'); process.exit(2); }
+if (!config?.sources?.length) { console.error('config unavailable'); return 2; }
 const state = await readJson(join(dataDir, 'state.json'), { sources: {} });
 const cache = await readJson(join(dataDir, 'cache.json'), {});
 
-const translateItems = noTranslate ? null : createTranslator({ env: process.env, cache });
+// 标题/繁简/正文翻译共享同一配额+截止预算，整轮 Gemini 请求有硬顶。
+const translateBudget = createTranslateBudget(process.env);
+const translateItems = noTranslate ? null : createTranslator({ env: process.env, cache, budget: translateBudget });
 // points 原型未接：默认关。聚类供数（事件级输入）就绪前不得开启；
 // 双重开关防误开——仅设 POINTS_TOP_N 不生效，还须显式 POINTS_PROTOTYPE=1
 // 确认这是原型挑句版（标题/摘要逐字短句，非自有表述，见 points.mjs）。
@@ -50,8 +67,14 @@ const { feed } = await runSync({ sources: config.sources, state, translateItems,
 const now = Date.now();
 const today = dayKeyBj(now);
 const yesterday = shiftDay(today, -1);
-// 契约字段（CONTRACT.md）：seq 单调递增持久化于 state，重启不回退。
-state.seq = (Number.isFinite(state.seq) ? state.seq : 0) + 1;
+// 契约字段（CONTRACT.md）：seq 单调递增、重启不回退。state 损坏/
+// 丢失时从已发布的 feed-meta/feed 恢复（三源取最大 +1），不从 1 重来。
+// 三源恒读、取最大：meta 的 seq 是垃圾值（字符串/超封顶/负数）或
+// 滞后于 feed 时，只读 meta 会让 seq 回退/被毒化值带偏；feed 多读
+// 一次的代价远小于整轮采集。sanitizeSeq 负责丢弃域外垃圾值。
+const prevMeta = await readJson(join(dataDir, 'feed-meta.json'), null);
+const prevFeed = await readJson(join(dataDir, 'feed.json'), null);
+state.seq = nextSeq({ stateSeq: state.seq, metaSeq: prevMeta?.seq, feedSeq: prevFeed?.seq });
 feed.seq = state.seq;
 // 白名单每轮都读：paywall 盖章要用；缺失时静态集兜底（正文抓取另行 fail-closed）。
 const rights = await readJson(resolve(process.env.CONTENT_RIGHTS_PATH || join(HERE, 'content-rights.json')), null);
@@ -66,7 +89,7 @@ if (process.env.CONTENT_CACHE === '1') {
     const dailyLimit = Number.isFinite(rawLimit)
       ? Math.min(CONTENT_DAILY_LIMIT, Math.max(0, rawLimit))
       : CONTENT_DAILY_LIMIT;
-    const translateTexts = noTranslate ? null : createTextTranslator({ env: process.env, cache });
+    const translateTexts = noTranslate ? null : createTextTranslator({ env: process.env, cache, budget: translateBudget });
     const { skipped, stats, feedContent } = await runContentCache({
       items: feed.items, rights, dataDir, now, dailyLimit, retentionDays: retention, translateTexts,
     });
@@ -195,4 +218,5 @@ for (const h of feed.sources_health) {
   console.log(`${h.ok ? 'ok  ' : 'fail'} ${h.id} count=${h.count} ms=${h.latency_ms}` +
     (h.reused ? ' reused' : '') + (h.error ? ` error=${h.error}` : ''));
 }
-process.exit(okCount === 0 ? 1 : 0);
+return okCount === 0 ? 1 : 0;
+}
