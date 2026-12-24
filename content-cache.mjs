@@ -48,7 +48,7 @@ export function rightsFor(item, rights) {
 // 同源封顶防刷屏；排除清单、白名单非 full、无链接条目不入选。
 // fail-closed：rights 缺失/损坏时恒返回空选取，绝不无定性抓正文
 // （编排层另有整步跳过，这里是第二道闸）。
-export function selectForCache(items, { limit = 150, perMediaCap = 8, now = Date.now(), rights = null } = {}) {
+export function selectForCache(items, { limit = 150, perMediaCap = 12, now = Date.now(), rights = null } = {}) {
   if (!rights || typeof rights !== 'object' || !rights.sources ||
       !Object.keys(rights.sources).length) return [];
   const scored = [];
@@ -73,13 +73,18 @@ export function selectForCache(items, { limit = 150, perMediaCap = 8, now = Date
   }
   scored.sort((a, b) => b.score - a.score);
   const perMedia = new Map(); const picked = [];
+  const pickedTopics = new Set();
   for (const s of scored) {
     if (picked.length >= limit) break;
-    const key = s.it.media + (s.it.china_watch ? '|cw' : '');
-    const n = perMedia.get(key) || 0;
-    const cap = s.it.china_watch ? perMediaCap * 2 : perMediaCap;
-    if (n >= cap) continue;
-    perMedia.set(key, n + 1);
+    // 同源封顶合并计数：china_watch 不再单独计数翻倍——旧口径单媒体
+    // 最多占 8+16=24 席（近六分之一日额度，自由时报分片 20 条实证）。
+    const n = perMedia.get(s.it.media) || 0;
+    if (n >= perMediaCap) continue;
+    // 同题只占一席抓取席位（条目本身不删、多家对照不受影响）：
+    // topic_key 同组者只取分最高一家抓正文，省下席位给其他事件。
+    if (s.it.topic_key && pickedTopics.has(s.it.topic_key)) continue;
+    perMedia.set(s.it.media, n + 1);
+    if (s.it.topic_key) pickedTopics.add(s.it.topic_key);
     picked.push(s);
   }
   return picked;

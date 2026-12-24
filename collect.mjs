@@ -98,9 +98,11 @@ if (process.env.CONTENT_CACHE === '1') {
     } else {
       feed.content = feedContent;
       feed.content_stats = stats;
-      console.log(`content attempted=${stats.attempted} ok=${stats.ok} fail=${stats.fail} ` +
-        `quota=${stats.quota_used}/${stats.quota_limit} translated=${stats.translated} ` +
-        `pending=${stats.translation_pending} indexed=${stats.indexed_ok}`);
+      console.log(`content planned=${stats.planned} attempted=${stats.attempted} ok=${stats.ok} fail=${stats.fail} ` +
+        `quota=${stats.quota_used}/${stats.quota_limit} pacing_allowed=${stats.quota_pacing_allowed} ` +
+        `pacing_remaining=${stats.quota_pacing_remaining} burst=${stats.planned_burst} ` +
+        `translated=${stats.translated} pending=${stats.translation_pending} ` +
+        `abandoned=${stats.translation_abandoned} indexed=${stats.indexed_ok}`);
     }
   } catch (e) {
     console.error(`CONTENT_CACHE failed, feed continues without new excerpts: ${String(e.message || e).slice(0, 200)}`);

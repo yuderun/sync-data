@@ -494,7 +494,7 @@ export async function runSync({ sources, state = { sources: {} }, fetchImpl = fe
     catch (e) { translateStats = { error: String(e.message || e).slice(0, 200) }; }
   }
   // 标注在翻译之后：议题打分/分类依赖译题；字段均为新增，向后兼容
-  enrichItems(items, new Map(sources.map(s => [s.id, s])));
+  enrichItems(items, new Map(sources.map(s => [s.id, s])), now);
   // points 原型未接：pointsTopN 默认 0 关闭。无论开关，先剥离全部条目上
   // 可能残留的 points/key_numbers；开时只给本轮选中的条目重新生成
   // （确定性版只挑已下发标题/摘要句，_raw 不参与，见 points.mjs）。
@@ -542,10 +542,25 @@ export async function runSync({ sources, state = { sources: {} }, fetchImpl = fe
     };
   });
 
+  // 板块新鲜度：文化/健康等慢频道滞后时前端要能标注「最新 X 小时前」，
+  // 不必逐条扫 items 猜。age_min 以本包 generated_at 为准。
+  const catFreshness = {};
+  for (const it of items) {
+    if (!it.cat) continue;
+    const e = catFreshness[it.cat] || (catFreshness[it.cat] = { count: 0, latest_ts: 0 });
+    e.count++;
+    if ((it.ts || 0) > e.latest_ts) e.latest_ts = it.ts;
+  }
+  for (const e of Object.values(catFreshness)) {
+    e.latest_at = e.latest_ts ? new Date(e.latest_ts).toISOString() : null;
+    e.age_min = e.latest_ts ? Math.max(0, Math.round((now - e.latest_ts) / 60000)) : null;
+    delete e.latest_ts;
+  }
   const feed = {
     version: FEED_VERSION,
     generated_at: new Date(now).toISOString(),
     sources_health: health,
+    cat_freshness: catFreshness,
     items,
   };
   if (translateStats) feed.translate = translateStats;
@@ -615,6 +630,7 @@ export function slimItem(it) {
     region: it.region ?? null,
     subcat: it.subcat ?? null,
     china_watch: it.china_watch ?? null,
+    topic_key: it.topic_key ?? null,
   };
 }
 export function mergeDay(existing, incoming) {
@@ -640,6 +656,7 @@ export function mergeDay(existing, incoming) {
     if (prev.ts != null && prev.date == null) prev.date = dayKeyBj(prev.ts);
     if ('subcat' in it) prev.subcat = slim.subcat;
     if ('china_watch' in it) prev.china_watch = slim.china_watch;
+    if ('topic_key' in it) prev.topic_key = slim.topic_key;
   }
   return [...byId.values()].sort((a, b) => (Date.parse(b.published_at) || 0) - (Date.parse(a.published_at) || 0));
 }
