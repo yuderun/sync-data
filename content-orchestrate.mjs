@@ -37,6 +37,25 @@ import { dayKeyBj, shiftDay } from './core.mjs';
 
 export const CONTENT_DAILY_LIMIT = 150;
 export const CONTENT_MAX_PER_RUN = 8;       // 每轮派发封顶，额度摊到全天
+// 一次性补偿额度（2026-12-24）：当日额度在节奏机制上线前已被旧机制
+// 于午夜耗尽，白天新条目无额度可用；当日 16:00 后补发 80 次尝试
+// （通用池口径），16:00–24:00 线性释放、每轮封顶不变。日期门控，
+// 次日起自动失效，恢复 150/日正常节奏，不构成永久提额。
+const ONE_OFF_BONUS = { day: '2026-12-24', attempts: 80, releaseStartMin: 16 * 60 };
+export function oneOffBonus(now = Date.now()) {
+  if (dayKeyBj(now) !== ONE_OFF_BONUS.day) return { attempts: 0, general_released: 0 };
+  const dayStart = Date.parse(`${ONE_OFF_BONUS.day}T00:00:00+08:00`);
+  const elapsed = (now - dayStart) / 60000;
+  if (elapsed < ONE_OFF_BONUS.releaseStartMin) return { attempts: 0, general_released: 0 };
+  const frac = Math.min(1, (elapsed - ONE_OFF_BONUS.releaseStartMin) /
+    (1440 - ONE_OFF_BONUS.releaseStartMin));
+  return {
+    attempts: ONE_OFF_BONUS.attempts,
+    // 已耗额度全记在通用池，释放曲线以当日基础额度为起点累加，
+    // 否则通用池放行线要到傍晚才追上已耗量、补偿落不了地。
+    general_released: CONTENT_DAILY_LIMIT + Math.floor(ONE_OFF_BONUS.attempts * frac),
+  };
+}
 const BURST_SHARE = 0.2;                    // 突发活口占日额度比例
 const MAX_REFUND2_PER_DAY = 60;             // 失败打折退账日封顶（半次单位，=30 次）
 const DETERMINISTIC_FAIL = new Set(['paywall', 'http_403', 'host_mismatch', 'content_type', 'no_body', 'too_short']);
@@ -262,19 +281,27 @@ export async function runContentCache({
   }
   // 配额上限硬钳 0–150：调用方传再大也不超（0=只下发存量索引不抓取）
   dailyLimit = Math.min(CONTENT_DAILY_LIMIT, Math.max(0, Math.floor(dailyLimit) || 0));
+  // 一次性补偿只在满额口径下叠加；调用方主动降额/停抓时不绕过。
+  const bonus = dailyLimit >= CONTENT_DAILY_LIMIT
+    ? oneOffBonus(now) : { attempts: 0, general_released: 0 };
+  const effectiveLimit = dailyLimit + bonus.attempts;
   const dir = contentDir(dataDir);
   const { cache, expiredFiles } = await loadContentCache(dir, { now, retentionDays });
   const today = dayKeyBj(now);
   if (!cache.quota || cache.quota.day !== today)
-    cache.quota = { day: today, used: 0, limit: dailyLimit, used2: 0, burst_used2: 0, refunded2: 0 };
-  cache.quota.limit = dailyLimit;
+    cache.quota = { day: today, used: 0, limit: effectiveLimit, used2: 0, burst_used2: 0, refunded2: 0 };
+  cache.quota.limit = effectiveLimit;
   // 半次记账迁移：旧 quota 只有 used（整数尝试数），used2 缺失时换算。
   if (!Number.isFinite(cache.quota.used2)) cache.quota.used2 = Math.round((cache.quota.used || 0) * 2);
   if (!Number.isFinite(cache.quota.burst_used2)) cache.quota.burst_used2 = 0;
   if (!Number.isFinite(cache.quota.refunded2)) cache.quota.refunded2 = 0;
   const quota = cache.quota;
   const pacing = quotaPacingAllowance(now, dailyLimit);
-  const remainingAttempts = Math.max(0, Math.floor((dailyLimit * 2 - quota.used2) / 2));
+  if (bonus.attempts > 0) {
+    pacing.general_allowed = Math.max(pacing.general_allowed, bonus.general_released);
+    pacing.allowed = Math.min(effectiveLimit, pacing.general_allowed + pacing.burst_allowed);
+  }
+  const remainingAttempts = Math.max(0, Math.floor((effectiveLimit * 2 - quota.used2) / 2));
   const generalUsed = (quota.used2 - quota.burst_used2) / 2;
   const burstUsed = quota.burst_used2 / 2;
   const generalSlots = Math.max(0, Math.min(remainingAttempts,
@@ -343,8 +370,9 @@ export async function runContentCache({
     picked: picked.length, planned: plan.length, planned_burst: burstPlan.length,
     attempted: results.size,
     ok, fail, fail_reasons: failReasons,
-    quota_day: today, quota_used: quota.used, quota_limit: dailyLimit,
-    quota_remaining: Math.max(0, dailyLimit - quota.used),
+    quota_day: today, quota_used: quota.used, quota_limit: effectiveLimit,
+    quota_bonus: bonus.attempts,
+    quota_remaining: Math.max(0, effectiveLimit - quota.used),
     quota_pacing_allowed: pacing.allowed,
     quota_pacing_remaining: Math.max(0, pacing.allowed - quota.used),
     quota_max_per_run: CONTENT_MAX_PER_RUN,
