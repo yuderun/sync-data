@@ -7,6 +7,9 @@ const SEP = ' ||| ';
 export const SUMMARY_MAX = 600; // L1：翻译输入摘要 200->600，与采集截断对齐
 const BATCH = 20;
 const HERE = dirname(fileURLToPath(import.meta.url));
+// 2026-12-26 下线暂停：翻译通道整体关闭（Gemini+离线回落都不跑，省额度/算力）。
+// 恢复上线时改回 false 并先测通路再部署站点。密钥保留不动。
+const TRANSLATION_PAUSED = true;
 
 // 整轮翻译预算：Gemini 请求硬顶 + 整体截止。标题/繁简/正文三条
 // 管线共享同一 budget 对象（collect 创建后传入），任一管线都不能
@@ -331,6 +334,7 @@ export function createTranslator({ env = {}, cache = {}, fetchImpl = fetch, runL
   const runBudget = budget || createTranslateBudget(env);
 
   return async function translateItems(items) {
+    if (TRANSLATION_PAUSED) return { needed: 0, cache_hits: 0, translated: 0, failed: 0, chars: 0, engine: 'paused', g_requests: 0, g_errors: 0, hans: 0, hans_deferred: 0, quota_used: 0, quota_max: 0, model };
     const stats = { needed: 0, cache_hits: 0, translated: 0, failed: 0, chars: 0, engine: 'none', g_requests: 0, g_errors: 0, hans: 0, model };
     const engines = new Set();
     // 配额/截止硬顶见 createTranslateBudget；超限批次进 failed 走离线回落。
@@ -465,6 +469,7 @@ export function createTextTranslator({ env = {}, cache = {}, fetchImpl = fetch, 
   const runBudget = budget || createTranslateBudget(env);
 
   return async function translateTexts(texts) {
+    if (TRANSLATION_PAUSED) return { texts: new Array(texts.length).fill(null), stats: { needed: texts.length, cache_hits: 0, translated: 0, failed: texts.length, chars: 0, engine: 'paused', g_requests: 0, g_errors: 0, quota_used: 0, quota_max: 0, model } };
     const stats = { needed: texts.length, cache_hits: 0, translated: 0, failed: 0, chars: 0, engine: 'none', g_requests: 0, g_errors: 0, model };
     const out = new Array(texts.length).fill(null);
     const engines = new Set();

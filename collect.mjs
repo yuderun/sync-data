@@ -17,7 +17,10 @@ const opt = (name, def) => { const i = args.indexOf(name); return i >= 0 ? args[
 
 const sourcesPath = resolve(opt('--sources', join(HERE, 'sources.json')));
 const dataDir = resolve(opt('--data-dir', process.env.DATA_DIR || join(HERE, 'data')));
-const noTranslate = args.includes('--no-translate');
+// 2026-12-26 下线暂停：正文节选抓取/大图/翻译全停（省额度与抓取），
+// 仅保留基础采集。恢复上线时改回 false 并先测通路再部署站点。
+const COLLECT_PAUSED = true;
+const noTranslate = COLLECT_PAUSED || args.includes('--no-translate');
 const retention = Math.max(1, parseInt(process.env.ARCHIVE_DAYS || '14', 10) || 14);
 
 async function readJson(path, fallback) {
@@ -83,7 +86,7 @@ const rights = await readJson(resolve(process.env.CONTENT_RIGHTS_PATH || join(HE
 // 白名单缺失/损坏 fail-closed 整步跳过；本步失败不阻塞主 feed——
 // 回落到存量分片索引，阅读页降级摘要。英文节选走同一翻译缓存
 // （cache.json），故须在 cache 落盘前运行。
-if (process.env.CONTENT_CACHE === '1') {
+if (!COLLECT_PAUSED && process.env.CONTENT_CACHE === '1') {
   try {
     const rawLimit = parseInt(process.env.CONTENT_DAILY_LIMIT ?? '', 10);
     const dailyLimit = Number.isFinite(rawLimit)
@@ -117,7 +120,7 @@ if (process.env.CONTENT_CACHE === '1') {
 stampItemFields(feed.items, { rights, contentItems: feed.content?.items || null });
 // 首页大图：默认关。HERO_IMAGE=1 才产（需 sharp，缺失跳过不阻塞 feed）；
 // 选图排除付费/权利排除/视频，变体落 data/img/，条目盖 hero 字段。
-if (process.env.HERO_IMAGE === '1') {
+if (!COLLECT_PAUSED && process.env.HERO_IMAGE === '1') {
   try {
     const heroStats = await runHeroImages(feed.items, { dataDir, day: today });
     console.log(`hero selected=${heroStats.selected} produced=${heroStats.produced} ` +
