@@ -32,14 +32,24 @@ def load_fn():
     return fn
 
 
-def main():
-    data = json.load(sys.stdin)
-    texts = data.get("texts") or []
+def hans(texts):
+    from zhconv import convert
+    return [convert((t or "").strip(), "zh-cn") for t in texts]
+
+
+def argos(texts):
     fn = load_fn()
     out = []
     for text in texts:
         text = (text or "").strip()
         out.append(fn.translate(text) if text else "")
+    return out
+
+
+def main():
+    data = json.load(sys.stdin)
+    texts = data.get("texts") or []
+    out = hans(texts) if data.get("mode") == "hans" else argos(texts)
     json.dump({"texts": out}, sys.stdout, ensure_ascii=False)
 
 

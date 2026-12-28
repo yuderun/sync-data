@@ -4,6 +4,13 @@ on:
   schedule:
     - cron: '3,10,17,24,31,38,45,52,59 * * * *'
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'collect.mjs'
+      - 'translate.mjs'
+      - 'translate.py'
+      - '.github/workflows/sync.yml'
 
 permissions:
   contents: write
@@ -12,7 +19,10 @@ concurrency:
   group: sync
   cancel-in-progress: false
 env:
-  CONTENT_CACHE: '1'
+  CONTENT_CACHE: '0'
+  TRANSLATE_DEADLINE_MS: '480000'
+  TRANSLATE_LLM_MAX_PER_RUN: '3'
+  TRANSLATE_LLM_BATCH: '12'
 jobs:
   sync:
     runs-on: ubuntu-latest
@@ -45,6 +55,9 @@ jobs:
           .venv/bin/pip install -q --no-deps argostranslate==1.11.0
           .venv/bin/pip install -q ctranslate2==4.9.4 sentencepiece==0.2.3 minisbd==0.9.5 sacremoses==0.2.0
 
+      - name: zhconv
+        run: .venv/bin/pip install -q zhconv==1.4.3
+
       - name: restore
         run: |
           mkdir -p data
@@ -55,7 +68,6 @@ jobs:
 
       - name: run
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ARCHIVE_DAYS: ${{ vars.ARCHIVE_DAYS || '14' }}
           PYTHON_BIN: ${{ github.workspace }}/.venv/bin/python
         run: node collect.mjs --data-dir data
