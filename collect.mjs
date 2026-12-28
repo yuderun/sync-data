@@ -3,7 +3,8 @@ import { readFile, writeFile, rename, mkdir, readdir, unlink } from 'node:fs/pro
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runSync, dayKeyBj, shiftDay, mergeDay, keepDates, buildIndex } from './core.mjs';
-import { createTranslator, createTextTranslator, createTranslateBudget } from './translate.mjs';
+import { createTranslateBudget } from './translate.mjs';
+import { createTranslator, createTextTranslator } from './free-translate.mjs';
 import { nextSeq, acquireRunLock } from './run-guard.mjs';
 import { emptyHistory, recordDay, pruneHistory, queryHistory } from './history.mjs';
 import { runContentCache, loadContentCache, buildFeedContentIndex, contentDir, CONTENT_DAILY_LIMIT } from './content-orchestrate.mjs';
